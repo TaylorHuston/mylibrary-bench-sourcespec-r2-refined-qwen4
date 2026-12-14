@@ -12,6 +12,13 @@ enum Role {
   librarian
 }
 
+enum ShelfStatus {
+  WANT_TO_READ
+  READING
+  FINISHED
+  DNF
+}
+
 model User {
   id           Int       @id @default(autoincrement())
   email        String    @unique
@@ -19,6 +26,7 @@ model User {
   role         Role      @default(reader)
   passwordHash String
   sessions     Session[]
+  shelfEntries ShelfEntry[]
   createdAt    DateTime  @default(now())
 }
 
@@ -41,4 +49,24 @@ model Book {
   coverUrl    String?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
+  shelfEntries ShelfEntry[]
+}
+
+model ShelfEntry {
+  id              Int         @id @default(autoincrement())
+  userId          Int
+  user            User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  isbn13          String
+  book            Book        @relation(fields: [isbn13], references: [isbn13], onDelete: Restrict)
+  status          ShelfStatus @default(WANT_TO_READ)
+  progressPages   Int?
+  progressPercent Int?
+  notes           String?
+  finishedAt      DateTime?
+  stoppedAt       Int?
+  stoppedReason   String?
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  @@unique([userId, isbn13])
 }

@@ -2,7 +2,8 @@ import { useEffect, useState, type FormEvent } from "react";
 import { fetchJson } from "./api.js";
 import { useAuth } from "./auth.js";
 import { navigate } from "./router.js";
-import type { Book } from "./book-types.js";
+import type { Book, Shelf } from "./book-types.js";
+import { ShelfPanel } from "./ShelfPanel.js";
 
 type EditFields = {
   title: string;
@@ -30,6 +31,7 @@ export function BookDetailPage({ isbn13 }: { isbn13: string }) {
   const isLibrarian = state.status === "signed-in" && state.user.role === "librarian";
 
   const [book, setBook] = useState<Book | null>(null);
+  const [shelf, setShelf] = useState<Shelf | null>(null);
   const [notFound, setNotFound] = useState(false);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState(false);
@@ -51,6 +53,12 @@ export function BookDetailPage({ isbn13 }: { isbn13: string }) {
       if (status === 200 && body?.book) {
         setBook(body.book);
         setNotFound(false);
+        // The signed-in user's own shelf entry for this book (private to them).
+        fetchJson<{ shelf?: Shelf | null }>(`/api/shelves/${isbn13}`).then(({ body: shelfBody }) => {
+          if (alive) {
+            setShelf(shelfBody?.shelf ?? null);
+          }
+        });
       } else {
         setBook(null);
         setNotFound(true);
@@ -119,14 +127,18 @@ export function BookDetailPage({ isbn13 }: { isbn13: string }) {
     }
     setBusy(true);
     setActionError(null);
-    const { status } = await fetchJson(`/api/books/${isbn13}`, { method: "DELETE" });
+    const { status, body } = await fetchJson<{ error?: string }>(`/api/books/${isbn13}`, {
+      method: "DELETE",
+    });
     setBusy(false);
     if (status === 200) {
       navigate("/catalog");
       return;
     }
     setConfirmingDelete(false);
-    setActionError("Could not delete the book. Please try again.");
+    setActionError(
+      body?.error ?? "Could not delete the book. Please try again.",
+    );
   }
 
   return (
@@ -163,6 +175,8 @@ export function BookDetailPage({ isbn13 }: { isbn13: string }) {
           </div>
         )}
       </dl>
+
+      <ShelfPanel book={book} shelf={shelf} onShelfChange={setShelf} />
 
       {isLibrarian && (
         <div className="curation">

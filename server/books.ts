@@ -290,6 +290,15 @@ booksRouter.delete("/:isbn13", requireRole("librarian"), async (req: Request, re
     res.status(404).json({ error: "Book not found." });
     return;
   }
+  // Deletion protection: a book any reader has on their shelf stays in the
+  // catalog until that shelf entry is removed (approved Story 03 decision).
+  const shelved = await prisma.shelfEntry.count({ where: { isbn13 } });
+  if (shelved > 0) {
+    res.status(409).json({
+      error: "This book is on someone's shelf, so it can't be deleted from the catalog yet.",
+    });
+    return;
+  }
   await prisma.book.delete({ where: { isbn13 } });
   res.json({ ok: true });
 });

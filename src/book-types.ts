@@ -18,3 +18,23 @@ export type CatalogResponse = {
   dir: string;
   search: string;
 };
+
+export type ShelfStatus = "want-to-read" | "reading" | "finished" | "dnf";
+
+export type Shelf = {
+  isbn13: string;
+  status: ShelfStatus;
+  progressPages: number | null;
+  progressPercent: number | null;
+  notes: string | null;
+  finishedAt: string | null;
+  stoppedAt: number | null;
+  stoppedReason: string | null;
+};
+
+export const SHELF_STATUS_LABELS: Record<ShelfStatus, string> = {
+  "want-to-read": "Want to read",
+  reading: "Reading",
+  finished: "Finished",
+  dnf: "Did not finish",
+};

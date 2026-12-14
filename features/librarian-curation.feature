@@ -74,3 +74,49 @@ Feature: Librarian curation of catalog books
       When I open the catalog page
       And I search the catalog for "Scratch Book Two"
       Then the catalog contains exactly one book titled "Scratch Book Two"
+
+  Rule: A book that is on someone's shelf cannot be deleted from the catalog
+
+    Scenario: A librarian cannot delete a book a reader has on their shelf
+      Given a signed-in reader
+      When I add a book with ISBN "9780000001306"
+      Then I see a manual book entry form
+      When I enter the title "Scratch Guarded Book"
+      And I submit the manual entry
+      Then I am on the book page for "9780000001306"
+      When I add the book to my shelf
+      Then I see the book on my shelf as "want-to-read"
+      When I sign out
+      And I am signed in as "librarian@mylibrary.local"
+      And I open the book page for "9780000001306"
+      When I choose to delete the book
+      Then I see a deletion confirmation
+      When I confirm the deletion of a shelved book
+      Then I see that the book cannot be deleted while it is shelved
+      And I am still on the book page for "9780000001306"
+      When I open the catalog page
+      And I search the catalog for "Scratch Guarded Book"
+      Then I see a catalog book titled "Scratch Guarded Book"
+
+    Scenario: Once the shelf entry is removed, the librarian can delete the book
+      Given a signed-in reader
+      When I add a book with ISBN "9780000001405"
+      Then I see a manual book entry form
+      When I enter the title "Scratch Released Book"
+      And I submit the manual entry
+      Then I am on the book page for "9780000001405"
+      When I add the book to my shelf
+      Then I see the book on my shelf as "want-to-read"
+      When I remove the book from my shelf
+      Then I see a shelf removal confirmation
+      When I confirm the removal
+      Then I see an "Add to shelf" control
+      When I sign out
+      And I am signed in as "librarian@mylibrary.local"
+      And I open the book page for "9780000001405"
+      When I choose to delete the book
+      Then I see a deletion confirmation
+      When I confirm the deletion
+      Then I am back on the catalog page
+      When I open the book page for "9780000001405"
+      Then I see a "book not found" state

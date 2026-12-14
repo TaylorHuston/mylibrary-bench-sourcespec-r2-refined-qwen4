@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import express, { type Express } from "express";
 import { authRouter, currentUser, requireAuth } from "./auth.js";
 import { booksRouter } from "./books.js";
+import { shelvesRouter } from "./shelves.js";
 import { prisma } from "./db.js";
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
@@ -24,6 +25,7 @@ export function createApp(): Express {
 
   app.use("/api/auth", authRouter);
   app.use("/api/books", booksRouter);
+  app.use("/api/shelves", shelvesRouter);
 
   app.get("/api/me", requireAuth, (req, res) => {
     res.json({ user: currentUser(req) });

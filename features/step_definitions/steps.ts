@@ -546,3 +546,190 @@ Then(
     await expect(this.page).toHaveURL(`${this.appUrl}/books/${isbn13}`);
   },
 );
+
+// ---------------------------------------------------------------------------
+// Story 03 — personal reading shelves & progress
+// ---------------------------------------------------------------------------
+
+const SHELF_STATUS_TEXT: Record<string, string> = {
+  "want-to-read": "Want to read",
+  reading: "Reading",
+  finished: "Finished",
+  dnf: "Did not finish",
+  "did not finish": "Did not finish",
+};
+
+When("I add the book to my shelf", async function (this: MyLibraryWorld) {
+  await this.page.getByRole("button", { name: "Add to shelf" }).click();
+  await expect(this.page.locator(".shelf-status")).toBeVisible();
+});
+
+Then(
+  "I see the book on my shelf as {string}",
+  async function (this: MyLibraryWorld, status: string) {
+    const text = SHELF_STATUS_TEXT[status] ?? status;
+    await expect(this.page.locator(".shelf-status-value")).toHaveText(text);
+  },
+);
+
+When(
+  "I set my shelf status to {string}",
+  async function (this: MyLibraryWorld, status: string) {
+    const selectValue = status === "did not finish" ? "dnf" : status;
+    await this.page.locator(".shelf-status-field").getByLabel("Shelf status").selectOption(selectValue);
+    if (selectValue === "dnf") {
+      await expect(this.page.locator(".dnf-capture")).toBeVisible();
+      return;
+    }
+    const text = SHELF_STATUS_TEXT[status] ?? status;
+    await expect(this.page.locator(".shelf-status-value")).toHaveText(text);
+  },
+);
+
+When("I remove the book from my shelf", async function (this: MyLibraryWorld) {
+  await this.page.getByRole("button", { name: "Remove from shelf" }).click();
+});
+
+Then("I see a shelf removal confirmation", async function (this: MyLibraryWorld) {
+  await expect(this.page.locator(".shelf-remove-confirm")).toBeVisible();
+});
+
+When("I cancel the removal", async function (this: MyLibraryWorld) {
+  await this.page
+    .locator(".shelf-remove-confirm")
+    .getByRole("button", { name: "Cancel" })
+    .click();
+  await expect(this.page.locator(".shelf-remove-confirm")).toHaveCount(0);
+});
+
+When("I confirm the removal", async function (this: MyLibraryWorld) {
+  await this.page
+    .locator(".shelf-remove-confirm")
+    .getByRole("button", { name: "Confirm removal" })
+    .click();
+  await expect(this.page.locator(".shelf-remove-confirm")).toHaveCount(0);
+  await expect(this.page.locator(".shelf-empty")).toBeVisible();
+});
+
+Then("I do not see the book on my shelf", async function (this: MyLibraryWorld) {
+  await expect(this.page.locator(".shelf-status")).toHaveCount(0);
+  await expect(this.page.getByRole("button", { name: "Add to shelf" })).toBeVisible();
+});
+
+When("a shelf request is made without signing in", async function (this: MyLibraryWorld) {
+  this.apiResponse = await fetch(`${this.appUrl}/api/shelves/9780441172719`);
+});
+
+When("I enter the page count {string}", async function (this: MyLibraryWorld, count: string) {
+  await this.page.locator(".manual-entry").getByLabel("Pages").fill(count);
+});
+
+When(
+  "I log my progress as {string} pages",
+  async function (this: MyLibraryWorld, value: string) {
+    await this.page.locator(".progress-form").getByLabel("Progress").fill(value);
+    await this.page.locator(".progress-form").getByLabel("Measured in").selectOption("Pages");
+    await this.page.getByRole("button", { name: "Log progress" }).click();
+    await expect(this.page.locator(".shelf-progress")).toBeVisible();
+  },
+);
+
+When(
+  "I log my progress as {string} percent",
+  async function (this: MyLibraryWorld, value: string) {
+    await this.page.locator(".progress-form").getByLabel("Progress").fill(value);
+    await this.page.locator(".progress-form").getByLabel("Measured in").selectOption("Percent");
+    await this.page.getByRole("button", { name: "Log progress" }).click();
+    await expect(this.page.locator(".shelf-progress")).toBeVisible();
+  },
+);
+
+Then("I see my progress as {string}", async function (this: MyLibraryWorld, text: string) {
+  await expect(this.page.locator(".shelf-progress")).toContainText(text);
+});
+
+Then("I do not see the progress form", async function (this: MyLibraryWorld) {
+  await expect(this.page.locator(".progress-form")).toHaveCount(0);
+});
+
+When(
+  "a progress log is attempted directly for a book that is not being read",
+  async function (this: MyLibraryWorld) {
+    const isbn13 = this.page.url().split("/books/")[1];
+    this.apiStatus = await this.page.evaluate(async (targetIsbn) => {
+      const res = await fetch(`/api/shelves/${targetIsbn}/progress`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ progressPages: 10 }),
+      });
+      return res.status;
+    }, isbn13);
+  },
+);
+
+Then("the progress attempt is refused", async function (this: MyLibraryWorld) {
+  expect(this.apiStatus).toBe(409);
+});
+
+Then(
+  "I see that I finished the book today",
+  async function (this: MyLibraryWorld) {
+    await expect(this.page.locator(".shelf-finished")).toContainText("Finished on");
+    const today = new Date().toLocaleDateString();
+    await expect(this.page.locator(".shelf-finished")).toContainText(today);
+  },
+);
+
+Then("I see a did-not-finish capture form", async function (this: MyLibraryWorld) {
+  await expect(this.page.locator(".dnf-capture")).toBeVisible();
+});
+
+When("I enter my stopping point {string}", async function (this: MyLibraryWorld, point: string) {
+  await this.page.locator(".dnf-capture").getByLabel("Stopped at (page)").fill(point);
+});
+
+When("I enter my reason {string}", async function (this: MyLibraryWorld, reason: string) {
+  await this.page.locator(".dnf-capture").getByLabel("Quick reason").fill(reason);
+});
+
+When("I save the did-not-finish outcome", async function (this: MyLibraryWorld) {
+  await this.page.getByRole("button", { name: "Mark as did not finish" }).click();
+  await expect(this.page.locator(".dnf-capture")).toHaveCount(0);
+});
+
+Then(
+  "I see my did-not-finish record {string}",
+  async function (this: MyLibraryWorld, record: string) {
+    await expect(this.page.locator(".shelf-dnf")).toContainText(record);
+  },
+);
+
+When("I submit an empty did-not-finish answer", async function (this: MyLibraryWorld) {
+  await this.page.getByRole("button", { name: "Mark as did not finish" }).click();
+});
+
+Then("I see a did-not-finish validation error", async function (this: MyLibraryWorld) {
+  await expect(this.page.getByRole("alert").filter({ hasText: /reason/i })).toBeVisible();
+});
+
+Then(
+  "my did-not-finish draft is preserved with stopping point {string}",
+  async function (this: MyLibraryWorld, point: string) {
+    await expect(this.page.locator(".dnf-capture")).toBeVisible();
+    await expect(this.page.locator(".dnf-capture").getByLabel("Stopped at (page)")).toHaveValue(point);
+  },
+);
+
+When("I confirm the deletion of a shelved book", async function (this: MyLibraryWorld) {
+  await this.page
+    .locator(".delete-confirm")
+    .getByRole("button", { name: "Confirm deletion" })
+    .click();
+});
+
+Then(
+  "I see that the book cannot be deleted while it is shelved",
+  async function (this: MyLibraryWorld) {
+    await expect(this.page.getByRole("alert").filter({ hasText: /shelf/i })).toBeVisible();
+  },
+);

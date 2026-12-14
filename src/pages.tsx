@@ -4,7 +4,7 @@ export function MyLibraryPage() {
   return (
     <section>
       <h1>My Library</h1>
-      <p>Your personal shelves and reading progress arrive in a later story.</p>
+      <p>Browsing your shelves and reading stats arrive in a later story.</p>
     </section>
   );
 }
