@@ -901,3 +901,291 @@ When("I confirm the rating deletion", async function (this: MyLibraryWorld) {
     .click();
   await expect(this.page.locator(".review-delete-confirm")).toHaveCount(0);
 });
+
+// --- Story 05: personal library and annual reading goal -------------------
+
+const LIBRARY_FILTER_VALUES: Record<string, string> = {
+  "All books": "all",
+  "Want to read": "want-to-read",
+  Reading: "reading",
+  Finished: "finished",
+  "Did not finish": "dnf",
+};
+
+const LIBRARY_SORT_VALUES: Record<string, string> = {
+  "Title A-to-Z": "title",
+  "Recently updated": "updated",
+  Rating: "rating",
+};
+
+function thisYear(): string {
+  return String(new Date().getFullYear());
+}
+
+/** "this year" resolves to the current calendar year; anything else is a literal year. */
+function goalYearText(year: string): string {
+  return year === "this year" ? thisYear() : year;
+}
+
+function libraryEntry(world: MyLibraryWorld, title: string) {
+  return world.page
+    .locator(".library-entry")
+    .filter({ has: world.page.getByRole("link", { name: title, exact: true }) });
+}
+
+async function libraryTitles(world: MyLibraryWorld): Promise<string[]> {
+  // The list loads after navigation; wait until at least one entry is on screen.
+  await expect(world.page.locator(".library-entry").first()).toBeVisible();
+  return world.page.locator(".library-entry > a").allTextContents();
+}
+
+async function fetchGoalCount(world: MyLibraryWorld): Promise<number> {
+  const body = (await world.page.evaluate(async (year) => {
+    const res = await fetch(`/api/goal?year=${year}`);
+    return (await res.json()) as { finished?: number };
+  }, thisYear())) as { finished?: number };
+  return body.finished ?? -1;
+}
+
+Then("I am on the My Library page", async function (this: MyLibraryWorld) {
+  await expect(this.page).toHaveURL(/\/my-library(\?|$)/);
+  await expect(this.page.getByRole("heading", { name: "My Library" })).toBeVisible();
+});
+
+Then("I see my library as empty", async function (this: MyLibraryWorld) {
+  await expect(this.page.locator(".library-empty")).toBeVisible();
+});
+
+Then("I see no books match my library filters", async function (this: MyLibraryWorld) {
+  await expect(this.page.locator(".library-filter-empty")).toBeVisible();
+});
+
+When(
+  "I filter my library by {string}",
+  async function (this: MyLibraryWorld, label: string) {
+    const value = LIBRARY_FILTER_VALUES[label];
+    expect(value, `unknown library filter ${label}`).toBeDefined();
+    await this.page.getByLabel("Filter by status").selectOption(value!);
+    if (value !== "all") {
+      await this.page.waitForURL(/status=/);
+    }
+  },
+);
+
+When(
+  "I search my library for {string}",
+  async function (this: MyLibraryWorld, text: string) {
+    await this.page.getByLabel("Search my library").fill(text);
+    await this.page.getByRole("button", { name: "Search" }).click();
+    await this.page.waitForURL(/search=/);
+  },
+);
+
+When(
+  "I sort the library by {string}",
+  async function (this: MyLibraryWorld, label: string) {
+    const value = LIBRARY_SORT_VALUES[label];
+    expect(value, `unknown library sort ${label}`).toBeDefined();
+    await this.page.getByLabel("Sort by").selectOption(value!);
+    await this.page.waitForURL(/sort=/);
+  },
+);
+
+Then(
+  "my library books are ordered by title",
+  async function (this: MyLibraryWorld) {
+    const titles = await libraryTitles(this);
+    expect(titles.length).toBeGreaterThan(0);
+    expect(titles).toEqual([...titles].sort((a, b) => a.localeCompare(b)));
+  },
+);
+
+Then(
+  "I see {string} before {string} in my library",
+  async function (this: MyLibraryWorld, first: string, second: string) {
+    const titles = await libraryTitles(this);
+    const firstIndex = titles.indexOf(first);
+    const secondIndex = titles.indexOf(second);
+    expect(firstIndex, `${first} is in my library`).toBeGreaterThanOrEqual(0);
+    expect(secondIndex, `${second} is in my library`).toBeGreaterThanOrEqual(0);
+    expect(firstIndex).toBeLessThan(secondIndex);
+  },
+);
+
+Then(
+  "I see {string} in my library",
+  async function (this: MyLibraryWorld, title: string) {
+    await expect(libraryEntry(this, title)).toHaveCount(1);
+  },
+);
+
+Then(
+  "I do not see {string} in my library",
+  async function (this: MyLibraryWorld, title: string) {
+    await expect(libraryEntry(this, title)).toHaveCount(0);
+  },
+);
+
+Then(
+  "I see {string} on my library as {string}",
+  async function (this: MyLibraryWorld, title: string, status: string) {
+    const text = SHELF_STATUS_TEXT[status] ?? status;
+    await expect(libraryEntry(this, title).locator(".library-entry-status")).toHaveText(text);
+  },
+);
+
+Then(
+  "I see the progress {string} for {string}",
+  async function (this: MyLibraryWorld, text: string, title: string) {
+    await expect(libraryEntry(this, title).locator(".library-entry-detail")).toContainText(text);
+  },
+);
+
+Then(
+  "I see the did-not-finish record {string} for {string}",
+  async function (this: MyLibraryWorld, text: string, title: string) {
+    await expect(libraryEntry(this, title).locator(".library-entry-detail")).toContainText(text);
+  },
+);
+
+Then(
+  "I see my rating {string} for {string}",
+  async function (this: MyLibraryWorld, text: string, title: string) {
+    await expect(libraryEntry(this, title).locator(".library-entry-rating")).toHaveText(text);
+  },
+);
+
+Then(
+  "the My Library filter shows {string}",
+  async function (this: MyLibraryWorld, label: string) {
+    const value = LIBRARY_FILTER_VALUES[label];
+    expect(value, `unknown library filter ${label}`).toBeDefined();
+    await expect(this.page.getByLabel("Filter by status")).toHaveValue(value!);
+  },
+);
+
+Then(
+  "the My Library sort shows {string}",
+  async function (this: MyLibraryWorld, label: string) {
+    const value = LIBRARY_SORT_VALUES[label];
+    expect(value, `unknown library sort ${label}`).toBeDefined();
+    await expect(this.page.getByLabel("Sort by")).toHaveValue(value!);
+  },
+);
+
+Then(
+  "the My Library search field contains {string}",
+  async function (this: MyLibraryWorld, text: string) {
+    await expect(this.page.getByLabel("Search my library")).toHaveValue(text);
+  },
+);
+
+When("I remember the My Library address", async function (this: MyLibraryWorld) {
+  this.libraryUrl = this.page.url();
+  expect(this.libraryUrl).toContain("/my-library?");
+});
+
+When(
+  "I open the My Library address again in a fresh visit",
+  async function (this: MyLibraryWorld) {
+    this.page = await this.context.newPage();
+    await this.page.goto(this.libraryUrl);
+  },
+);
+
+When(
+  "I open a My Library address with an unrecognized view",
+  async function (this: MyLibraryWorld) {
+    await this.page.goto(
+      `${this.appUrl}/my-library?status=everything-else&sort=unknown`,
+    );
+  },
+);
+
+When(
+  "I set my reading goal for {string} to {string} books",
+  async function (this: MyLibraryWorld, year: string, target: string) {
+    await this.page.getByLabel("Year").fill(goalYearText(year));
+    await this.page.getByLabel("Books to finish").fill(target);
+    await this.page.getByRole("button", { name: "Save goal" }).click();
+    await expect(this.page.locator(".goal-progress")).toBeVisible();
+  },
+);
+
+When(
+  "I change the goal year to {string}",
+  async function (this: MyLibraryWorld, year: string) {
+    await this.page.getByLabel("Year").fill(goalYearText(year));
+  },
+);
+
+Then(
+  "I see the goal year as this year",
+  async function (this: MyLibraryWorld) {
+    await expect(this.page.getByLabel("Year")).toHaveValue(thisYear());
+  },
+);
+
+Then(
+  "I see my goal shows a target of {string} books for {string}",
+  async function (this: MyLibraryWorld, target: string, year: string) {
+    await expect(this.page.locator(".goal-progress")).toContainText(
+      `of ${target} books in ${goalYearText(year)}`,
+    );
+  },
+);
+
+Then(
+  "I see no goal set for {string}",
+  async function (this: MyLibraryWorld, year: string) {
+    await expect(this.page.locator(".goal-progress")).toContainText(
+      `No goal set for ${goalYearText(year)}`,
+    );
+  },
+);
+
+When("I remember my goal progress", async function (this: MyLibraryWorld) {
+  this.goalCount = await fetchGoalCount(this);
+});
+
+Then(
+  "my goal progress has increased by one book",
+  async function (this: MyLibraryWorld) {
+    expect(this.goalCount).toBeDefined();
+    const after = await fetchGoalCount(this);
+    expect(after).toBe(this.goalCount! + 1);
+  },
+);
+
+Then(
+  "my goal progress has decreased by one book",
+  async function (this: MyLibraryWorld) {
+    expect(this.goalCount).toBeDefined();
+    const after = await fetchGoalCount(this);
+    expect(after).toBe(this.goalCount! - 1);
+  },
+);
+
+Then("my goal progress is unchanged", async function (this: MyLibraryWorld) {
+  expect(this.goalCount).toBeDefined();
+  const after = await fetchGoalCount(this);
+  expect(after).toBe(this.goalCount);
+});
+
+When(
+  "I attempt directly a reading goal of {string} books",
+  async function (this: MyLibraryWorld, target: string) {
+    this.apiStatus = await this.page.evaluate(async (value) => {
+      const res = await fetch("/api/goal", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ year: Number(String(new Date().getFullYear())), target: Number(value) }),
+      });
+      return res.status;
+    }, target);
+  },
+);
+
+Then("the goal attempt is refused", async function (this: MyLibraryWorld) {
+  expect(this.apiStatus).toBe(400);
+});

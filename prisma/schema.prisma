@@ -28,6 +28,7 @@ model User {
   sessions     Session[]
   shelfEntries ShelfEntry[]
   reviews      Review[]
+  goals        ReadingGoal[]
   createdAt    DateTime  @default(now())
 }
 
@@ -86,4 +87,16 @@ model Review {
   updatedAt DateTime  @updatedAt
 
   @@unique([userId, isbn13])
+}
+
+model ReadingGoal {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  year      Int
+  target    Int
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, year])
 }

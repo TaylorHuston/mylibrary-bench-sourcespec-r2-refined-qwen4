@@ -1,14 +1,6 @@
-// The catalog lives in src/CatalogPage.tsx (Story 02); the remaining placeholder
-// pages arrive in later stories.
-export function MyLibraryPage() {
-  return (
-    <section>
-      <h1>My Library</h1>
-      <p>Browsing your shelves and reading stats arrive in a later story.</p>
-    </section>
-  );
-}
-
+// The catalog lives in src/CatalogPage.tsx (Story 02) and the personal library
+// in src/MyLibraryPage.tsx (Story 05); the remaining placeholder pages arrive
+// in later stories.
 export function ModerationPage() {
   return (
     <section>

@@ -6,6 +6,7 @@ import { authRouter, currentUser, requireAuth } from "./auth.js";
 import { booksRouter } from "./books.js";
 import { shelvesRouter } from "./shelves.js";
 import { reviewsRouter } from "./reviews.js";
+import { goalRouter, libraryRouter } from "./library.js";
 import { prisma } from "./db.js";
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
@@ -28,6 +29,8 @@ export function createApp(): Express {
   app.use("/api/books", booksRouter);
   app.use("/api/shelves", shelvesRouter);
   app.use("/api/reviews", reviewsRouter);
+  app.use("/api/library", libraryRouter);
+  app.use("/api/goal", goalRouter);
 
   app.get("/api/me", requireAuth, (req, res) => {
     res.json({ user: currentUser(req) });

@@ -4,7 +4,8 @@ import { AppShell } from "./AppShell.js";
 import { LoginPage } from "./LoginPage.js";
 import { CatalogPage } from "./CatalogPage.js";
 import { BookDetailPage } from "./BookDetailPage.js";
-import { ModerationPage, MyLibraryPage, NotFoundPage, UnauthorizedPage } from "./pages.js";
+import { MyLibraryPage } from "./MyLibraryPage.js";
+import { ModerationPage, NotFoundPage, UnauthorizedPage } from "./pages.js";
 import { navigate, usePath } from "./router.js";
 
 const PROTECTED_PATHS = new Set(["/catalog", "/my-library", "/moderation"]);

@@ -53,3 +53,35 @@ export const SHELF_STATUS_LABELS: Record<ShelfStatus, string> = {
   finished: "Finished",
   dnf: "Did not finish",
 };
+
+export type LibraryEntry = {
+  isbn13: string;
+  title: string;
+  authors: string[];
+  status: ShelfStatus;
+  pageCount: number | null;
+  progressPages: number | null;
+  progressPercent: number | null;
+  stoppedAt: number | null;
+  stoppedReason: string | null;
+  finishedAt: string | null;
+  // The reader's own rating, shown as recorded (even on dnf entries).
+  rating: number | null;
+  updatedAt: string;
+};
+
+export type LibraryResponse = {
+  entries: LibraryEntry[];
+  status: ShelfStatus | "all";
+  search: string;
+  sort: "title" | "updated" | "rating";
+  total: number;
+};
+
+export type GoalResponse = {
+  year: number;
+  target: number;
+  finished: number;
+  // null when no goal has been set for the selected year.
+  goal: { target: number } | null;
+};
