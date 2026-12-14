@@ -30,3 +30,15 @@ model Session {
   expiresAt DateTime
   createdAt DateTime @default(now())
 }
+
+model Book {
+  isbn13      String   @id
+  title       String
+  authors     String // JSON-encoded array of author names
+  pageCount   Int?
+  publishYear Int?
+  description String?
+  coverUrl    String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}

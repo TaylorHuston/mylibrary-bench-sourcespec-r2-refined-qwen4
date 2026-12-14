@@ -13,6 +13,7 @@ import {
   World,
 } from "@cucumber/cucumber";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
+import { startIsbnMock, type IsbnMock } from "./isbn-mock.ts";
 
 setDefaultTimeout(20_000);
 
@@ -23,6 +24,7 @@ type ObservedRequest = { method: string; path: string };
 
 let server: ChildProcess | undefined;
 let browser: Browser | undefined;
+let isbnMock: IsbnMock | undefined;
 let baseUrl = "";
 
 
@@ -89,6 +91,9 @@ export class MyLibraryWorld extends World {
   observedRequests: ObservedRequest[] = [];
   healthResponse?: Response;
   apiResponse?: Response;
+  isbnMock!: IsbnMock;
+  catalogUrl = "";
+  apiStatus?: number;
 
   get appUrl(): string {
     return baseUrl;
@@ -107,9 +112,16 @@ BeforeAll(async function () {
   });
   const port = await freePort();
   baseUrl = `http://127.0.0.1:${port}`;
+  isbnMock = await startIsbnMock();
   server = spawn(process.execPath, ["dist/server/index.js"], {
     cwd: rootDir,
-    env: { ...process.env, DATABASE_URL: dbUrl, PORT: String(port), HOST: "127.0.0.1" },
+    env: {
+      ...process.env,
+      DATABASE_URL: dbUrl,
+      PORT: String(port),
+      HOST: "127.0.0.1",
+      ISBN_API_BASE_URL: isbnMock.url,
+    },
     stdio: "inherit",
   });
   await waitForReady(baseUrl);
@@ -120,6 +132,10 @@ Before(async function ({ gherkinDocument, pickle }) {
   this.feature = gherkinDocument.uri;
   this.scenario = pickle.name;
   this.observedRequests = [];
+  this.catalogUrl = "";
+  this.apiStatus = undefined;
+  this.isbnMock = isbnMock!;
+  await this.isbnMock.reset();
   this.context = await browser!.newContext();
   this.page = await this.context.newPage();
   this.page.on("request", (request) => {
@@ -151,4 +167,5 @@ After(async function () {
 AfterAll(async function () {
   await browser?.close();
   server?.kill("SIGTERM");
+  await isbnMock?.close();
 });

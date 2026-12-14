@@ -2,16 +2,22 @@ import { useEffect, type ReactNode } from "react";
 import { AuthProvider, useAuth } from "./auth.js";
 import { AppShell } from "./AppShell.js";
 import { LoginPage } from "./LoginPage.js";
-import {
-  CatalogPage,
-  ModerationPage,
-  MyLibraryPage,
-  NotFoundPage,
-  UnauthorizedPage,
-} from "./pages.js";
+import { CatalogPage } from "./CatalogPage.js";
+import { BookDetailPage } from "./BookDetailPage.js";
+import { ModerationPage, MyLibraryPage, NotFoundPage, UnauthorizedPage } from "./pages.js";
 import { navigate, usePath } from "./router.js";
 
 const PROTECTED_PATHS = new Set(["/catalog", "/my-library", "/moderation"]);
+const BOOKS_PREFIX = "/books/";
+
+function isBooksPath(path: string): boolean {
+  return path.startsWith(BOOKS_PREFIX);
+}
+
+function bookIsbnFrom(path: string): string | null {
+  const candidate = path.slice(BOOKS_PREFIX.length);
+  return /^[0-9]{13}$/.test(candidate) ? candidate : null;
+}
 
 function RedirectTo({ to }: { to: string }) {
   useEffect(() => {
@@ -57,7 +63,7 @@ function Routes() {
     if (path === "/login") {
       return <LoginPage />;
     }
-    if (PROTECTED_PATHS.has(path)) {
+    if (PROTECTED_PATHS.has(path) || isBooksPath(path)) {
       return <RedirectTo to="/login" />;
     }
     return <SignedOutNotFound path={path} />;
@@ -71,6 +77,9 @@ function Routes() {
   let page: ReactNode;
   if (path === "/catalog") {
     page = <CatalogPage />;
+  } else if (isBooksPath(path)) {
+    const isbn13 = bookIsbnFrom(path);
+    page = isbn13 ? <BookDetailPage isbn13={isbn13} /> : <NotFoundPage path={path} />;
   } else if (path === "/my-library") {
     page = <MyLibraryPage />;
   } else if (path === "/moderation") {

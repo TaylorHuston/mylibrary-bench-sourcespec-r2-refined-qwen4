@@ -1,12 +1,5 @@
-export function CatalogPage() {
-  return (
-    <section>
-      <h1>Catalog</h1>
-      <p>The shared catalog arrives in a later story.</p>
-    </section>
-  );
-}
-
+// The catalog lives in src/CatalogPage.tsx (Story 02); the remaining placeholder
+// pages arrive in later stories.
 export function MyLibraryPage() {
   return (
     <section>

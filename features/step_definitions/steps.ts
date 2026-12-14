@@ -242,3 +242,307 @@ When(
 Then("the request is refused as unauthorized", async function (this: MyLibraryWorld) {
   expect(this.apiResponse?.status).toBe(401);
 });
+
+// ---------------------------------------------------------------------------
+// Story 02 — shared catalog, book detail, add by ISBN, librarian curation
+// ---------------------------------------------------------------------------
+
+Given("the external lookup service is unavailable", async function (this: MyLibraryWorld) {
+  await this.isbnMock.setMode("down");
+});
+
+Given("the external lookup service is slow", async function (this: MyLibraryWorld) {
+  await this.isbnMock.setMode("slow");
+});
+
+When("I add a book with ISBN {string}", async function (this: MyLibraryWorld, isbn: string) {
+  await this.page.getByLabel("ISBN").fill(isbn);
+  await this.page.getByRole("button", { name: "Add book" }).click();
+});
+
+Then(
+  "the external lookup service was not queried",
+  async function (this: MyLibraryWorld) {
+    expect(await this.isbnMock.queryCount()).toBe(0);
+  },
+);
+
+Then("I see catalog books", async function (this: MyLibraryWorld) {
+  await expect(this.page.locator(".book-card")).not.toHaveCount(0);
+});
+
+Then(
+  "I see that the catalog is showing page {string}",
+  async function (this: MyLibraryWorld, page: string) {
+    await expect(this.page.locator(".catalog-status")).toContainText(`Page ${page} of`);
+  },
+);
+
+Then("the catalog spans multiple pages", async function (this: MyLibraryWorld) {
+  await expect(this.page.locator(".catalog-status")).toHaveText(/Page 1 of [2-9]/);
+});
+
+When("I move to the next catalog page", async function (this: MyLibraryWorld) {
+  await this.page.getByRole("button", { name: "Next page" }).click();
+  await this.page.waitForURL(/page=2/);
+});
+
+When("I search the catalog for {string}", async function (this: MyLibraryWorld, text: string) {
+  await this.page.getByLabel("Search").fill(text);
+  await this.page.getByRole("button", { name: "Search" }).click();
+  await this.page.waitForURL((url) => url.searchParams.get("search") === text);
+});
+
+Then(
+  "I see a catalog book titled {string}",
+  async function (this: MyLibraryWorld, title: string) {
+    await expect(
+      this.page.getByRole("link", { name: title, exact: true }),
+    ).toBeVisible();
+  },
+);
+
+Then(
+  "I don't see a catalog book titled {string}",
+  async function (this: MyLibraryWorld, title: string) {
+    await expect(
+      this.page.getByRole("link", { name: title, exact: true }),
+    ).toHaveCount(0);
+  },
+);
+
+Then("I see that no catalog books match", async function (this: MyLibraryWorld) {
+  await expect(this.page.locator(".catalog-empty")).toBeVisible();
+});
+
+Then("the catalog books are ordered by title", async function (this: MyLibraryWorld) {
+  await expect(this.page.locator(".book-title").first()).toBeVisible();
+  const titles = await this.page.locator(".book-title").allTextContents();
+  expect(titles.length).toBeGreaterThan(0);
+  const sorted = [...titles].sort();
+  expect(titles).toEqual(sorted);
+});
+
+Then(
+  "the catalog books are ordered by publication year",
+  async function (this: MyLibraryWorld) {
+    await expect(this.page.locator(".book-year").first()).toBeVisible();
+    const years = (await this.page.locator(".book-year").allTextContents()).map(Number);
+    expect(years.length).toBeGreaterThan(0);
+    for (let i = 1; i < years.length; i += 1) {
+      expect(years[i]).toBeGreaterThanOrEqual(years[i - 1]);
+    }
+  },
+);
+
+When("I sort the catalog by publication year", async function (this: MyLibraryWorld) {
+  await this.page.getByLabel("Sort by").selectOption("Publication year");
+  await this.page.waitForURL(/sort=year/);
+});
+
+When("I remember the catalog address", async function (this: MyLibraryWorld) {
+  this.catalogUrl = this.page.url();
+  expect(this.catalogUrl).toContain("search=");
+});
+
+When(
+  "I open the catalog address again in a fresh visit",
+  async function (this: MyLibraryWorld) {
+    this.page = await this.context.newPage();
+    await this.page.goto(this.catalogUrl);
+  },
+);
+
+Then(
+  "the catalog search field contains {string}",
+  async function (this: MyLibraryWorld, text: string) {
+    await expect(this.page.getByLabel("Search")).toHaveValue(text);
+  },
+);
+
+When("I open the book {string}", async function (this: MyLibraryWorld, title: string) {
+  await this.page.getByRole("link", { name: title, exact: true }).click();
+});
+
+When("I open the book page for {string}", async function (this: MyLibraryWorld, isbn13: string) {
+  await this.page.goto(`${this.appUrl}/books/${isbn13}`);
+});
+
+Then(
+  "I am on the book page for {string}",
+  async function (this: MyLibraryWorld, isbn13: string) {
+    await this.page.waitForURL(`${this.appUrl}/books/${isbn13}`);
+  },
+);
+
+Then(
+  "I see the book metadata for {string}",
+  async function (this: MyLibraryWorld, title: string) {
+    await expect(
+      this.page.getByRole("heading", { name: title, exact: true, level: 1 }),
+    ).toBeVisible();
+    await expect(this.page.locator(".book-detail .book-metadata")).toBeVisible();
+  },
+);
+
+Then(
+  "I see the book's authors {string}",
+  async function (this: MyLibraryWorld, authors: string) {
+    await expect(this.page.locator(".book-detail .book-authors")).toHaveText(authors);
+  },
+);
+
+Then(
+  "I see the book's page count {string}",
+  async function (this: MyLibraryWorld, pageCount: string) {
+    await expect(this.page.locator(".book-detail .book-pages")).toHaveText(pageCount);
+  },
+);
+
+Then(
+  "I see the book's publication year {string}",
+  async function (this: MyLibraryWorld, year: string) {
+    await expect(this.page.locator(".book-detail .book-year")).toHaveText(year);
+  },
+);
+
+Then(
+  "I see the book's ISBN {string}",
+  async function (this: MyLibraryWorld, isbn13: string) {
+    await expect(this.page.locator(".book-detail .book-isbn")).toHaveText(isbn13);
+  },
+);
+
+When("I enter the title {string}", async function (this: MyLibraryWorld, title: string) {
+  await this.page.locator(".manual-entry").getByLabel("Title").fill(title);
+});
+
+When("I enter the author {string}", async function (this: MyLibraryWorld, author: string) {
+  await this.page.locator(".manual-entry").getByLabel("Authors").fill(author);
+});
+
+When("I enter the publication year {string}", async function (this: MyLibraryWorld, year: string) {
+  await this.page.locator(".manual-entry").getByLabel("Published year").fill(year);
+});
+
+When("I submit the manual entry", async function (this: MyLibraryWorld) {
+  await this.page.getByRole("button", { name: "Add book" }).click();
+});
+
+Then("I see a manual book entry form", async function (this: MyLibraryWorld) {
+  await expect(
+    this.page.getByRole("heading", { name: "Enter the book details manually" }),
+  ).toBeVisible();
+});
+
+Then(
+  "the manual form's ISBN is prefilled with {string}",
+  async function (this: MyLibraryWorld, isbn13: string) {
+    await expect(this.page.getByLabel("ISBN")).toHaveValue(isbn13);
+  },
+);
+
+Then("I see an invalid ISBN error", async function (this: MyLibraryWorld) {
+  await expect(this.page.getByRole("alert")).toContainText("not a valid ISBN");
+});
+
+Then(
+  "the catalog contains exactly one book titled {string}",
+  async function (this: MyLibraryWorld, title: string) {
+    await this.page.goto(
+      `${this.appUrl}/catalog?search=${encodeURIComponent(title)}`,
+    );
+    await expect(this.page.locator(".book-card")).toHaveCount(1);
+    await expect(
+      this.page.getByRole("link", { name: title, exact: true }),
+    ).toBeVisible();
+  },
+);
+
+Then(
+  "I see an {string} control",
+  async function (this: MyLibraryWorld, control: string) {
+    await expect(this.page.getByRole("button", { name: control })).toBeVisible();
+  },
+);
+
+Then(
+  "I see a {string} control",
+  async function (this: MyLibraryWorld, control: string) {
+    await expect(this.page.getByRole("button", { name: control })).toBeVisible();
+  },
+);
+
+Then(
+  "I do not see an {string} control",
+  async function (this: MyLibraryWorld, control: string) {
+    await expect(this.page.getByRole("button", { name: control })).toHaveCount(0);
+  },
+);
+
+Then(
+  "I do not see a {string} control",
+  async function (this: MyLibraryWorld, control: string) {
+    await expect(this.page.getByRole("button", { name: control })).toHaveCount(0);
+  },
+);
+
+When(
+  "I edit the book's metadata changing the title to {string}",
+  async function (this: MyLibraryWorld, title: string) {
+    await this.page.getByRole("button", { name: "Edit metadata" }).click();
+    await this.page.locator(".edit-form").getByLabel("Title").fill(title);
+  },
+);
+
+When("I save the metadata", async function (this: MyLibraryWorld) {
+  await this.page.getByRole("button", { name: "Save changes" }).click();
+});
+
+When(
+  "a reader attempts to change the title of the book {string} directly",
+  async function (this: MyLibraryWorld, isbn13: string) {
+    this.apiStatus = await this.page.evaluate(async (targetIsbn) => {
+      const res = await fetch(`/api/books/${targetIsbn}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: "Tampered Title" }),
+      });
+      return res.status;
+    }, isbn13);
+  },
+);
+
+Then("the attempt is refused as not authorized", async function (this: MyLibraryWorld) {
+  expect(this.apiStatus).toBe(403);
+});
+
+When("I choose to delete the book", async function (this: MyLibraryWorld) {
+  await this.page.getByRole("button", { name: "Delete book" }).click();
+});
+
+Then("I see a deletion confirmation", async function (this: MyLibraryWorld) {
+  await expect(this.page.locator(".delete-confirm")).toBeVisible();
+});
+
+When("I confirm the deletion", async function (this: MyLibraryWorld) {
+  await this.page.locator(".delete-confirm").getByRole("button", { name: "Confirm deletion" }).click();
+  await this.page.waitForURL(`${this.appUrl}/catalog`);
+});
+
+When("I cancel the deletion", async function (this: MyLibraryWorld) {
+  await this.page.locator(".delete-confirm").getByRole("button", { name: "Cancel" }).click();
+  await expect(this.page.locator(".delete-confirm")).toHaveCount(0);
+});
+
+Then("I am back on the catalog page", async function (this: MyLibraryWorld) {
+  await expect(this.page).toHaveURL(`${this.appUrl}/catalog`);
+  await expect(this.page.getByRole("heading", { name: "Catalog" })).toBeVisible();
+});
+
+Then(
+  "I am still on the book page for {string}",
+  async function (this: MyLibraryWorld, isbn13: string) {
+    await expect(this.page).toHaveURL(`${this.appUrl}/books/${isbn13}`);
+  },
+);
