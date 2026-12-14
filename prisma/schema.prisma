@@ -27,6 +27,7 @@ model User {
   passwordHash String
   sessions     Session[]
   shelfEntries ShelfEntry[]
+  reviews      Review[]
   createdAt    DateTime  @default(now())
 }
 
@@ -40,16 +41,17 @@ model Session {
 }
 
 model Book {
-  isbn13      String   @id
+  isbn13      String      @id
   title       String
   authors     String // JSON-encoded array of author names
   pageCount   Int?
   publishYear Int?
   description String?
   coverUrl    String?
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
   shelfEntries ShelfEntry[]
+  reviews      Review[]
 }
 
 model ShelfEntry {
@@ -67,6 +69,21 @@ model ShelfEntry {
   stoppedReason   String?
   createdAt       DateTime    @default(now())
   updatedAt       DateTime    @updatedAt
+
+  @@unique([userId, isbn13])
+}
+
+model Review {
+  id        Int       @id @default(autoincrement())
+  userId    Int
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  isbn13    String
+  book      Book      @relation(fields: [isbn13], references: [isbn13], onDelete: Cascade)
+  // Quarter-star rating from 0.25 up to 5.00; null means a review-only entry.
+  rating    Float?
+  text      String?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
 
   @@unique([userId, isbn13])
 }

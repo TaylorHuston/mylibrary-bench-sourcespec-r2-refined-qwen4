@@ -2,6 +2,7 @@ import { Router, type Request, type Response } from "express";
 import { prisma } from "./db.js";
 import { requireAuth, requireRole } from "./auth.js";
 import { canonicalizeIsbn, isValidIsbn13 } from "./isbn.js";
+import { ratingSummariesFor, type RatingSummary } from "./reviews.js";
 
 const PAGE_SIZE = 8;
 const ISBN_TIMEOUT_MS = 3_000;
@@ -14,6 +15,8 @@ export type BookDto = {
   publishYear: number | null;
   description: string | null;
   coverUrl: string | null;
+  // Public community rating picture: average over qualifying ratings and count.
+  ratings: RatingSummary;
 };
 
 type BookRow = {
@@ -26,7 +29,9 @@ type BookRow = {
   coverUrl: string | null;
 };
 
-function toDto(book: BookRow): BookDto {
+const EMPTY_SUMMARY: RatingSummary = { average: null, count: 0 };
+
+function toDto(book: BookRow, ratings: RatingSummary = EMPTY_SUMMARY): BookDto {
   let authors: string[] = [];
   try {
     const parsed = JSON.parse(book.authors) as unknown;
@@ -44,6 +49,7 @@ function toDto(book: BookRow): BookDto {
     publishYear: book.publishYear,
     description: book.description,
     coverUrl: book.coverUrl,
+    ratings,
   };
 }
 
@@ -108,6 +114,7 @@ async function lookupExternal(isbn13: string): Promise<BookDto | null> {
       publishYear: optionalInt(data.publishYear),
       description: optionalString(data.description),
       coverUrl: optionalString(data.coverUrl),
+      ratings: EMPTY_SUMMARY,
     };
   } catch {
     // Down, slow (timeout), or malformed: caller falls back to manual entry.
@@ -145,8 +152,11 @@ booksRouter.get("/", async (req: Request, res: Response) => {
   const total = matches.length;
   const books = matches.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
+  // Cards show the public rating summary (average + count over qualifying ratings).
+  const summaries = await ratingSummariesFor(books.map((book) => book.isbn13));
+
   res.json({
-    books: books.map(toDto),
+    books: books.map((book) => toDto(book, summaries.get(book.isbn13) ?? EMPTY_SUMMARY)),
     total,
     page,
     pageSize: PAGE_SIZE,
@@ -168,7 +178,8 @@ booksRouter.get("/:isbn13", async (req: Request, res: Response) => {
     res.status(404).json({ error: "Book not found." });
     return;
   }
-  res.json({ book: toDto(book) });
+  const summaries = await ratingSummariesFor([isbn13]);
+  res.json({ book: toDto(book, summaries.get(isbn13) ?? EMPTY_SUMMARY) });
 });
 
 booksRouter.post("/", async (req: Request, res: Response) => {

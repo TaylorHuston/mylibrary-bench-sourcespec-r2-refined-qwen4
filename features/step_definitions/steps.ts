@@ -733,3 +733,171 @@ Then(
     await expect(this.page.getByRole("alert").filter({ hasText: /shelf/i })).toBeVisible();
   },
 );
+
+// ---------------------------------------------------------------------------
+// Story 04 — quarter-star ratings & community reviews
+// ---------------------------------------------------------------------------
+
+When(
+  "I rate the book {string} stars",
+  async function (this: MyLibraryWorld, rating: string) {
+    await this.page.locator(".review-form").getByLabel("Your rating").selectOption(rating);
+  },
+);
+
+When(
+  "I rate the book {string} stars with the review {string}",
+  async function (this: MyLibraryWorld, rating: string, review: string) {
+    await this.page.locator(".review-form").getByLabel("Your rating").selectOption(rating);
+    await this.page.locator(".review-form").getByLabel("Your review").fill(review);
+  },
+);
+
+When(
+  "I leave my rating out and write the review {string}",
+  async function (this: MyLibraryWorld, review: string) {
+    await this.page.locator(".review-form").getByLabel("Your rating").selectOption("");
+    await this.page.locator(".review-form").getByLabel("Your review").fill(review);
+  },
+);
+
+When("I save my rating", async function (this: MyLibraryWorld) {
+  await this.page
+    .locator(".review-form")
+    .getByRole("button", { name: /Save my rating|Update my rating/ })
+    .click();
+  // The saved state has settled once the rating summary reflects the store.
+  await this.page.locator(".rating-summary").waitFor();
+});
+
+Then(
+  "I see my rating as {string}",
+  async function (this: MyLibraryWorld, rating: string) {
+    await expect(this.page.locator(".review-form").getByLabel("Your rating")).toHaveValue(rating);
+  },
+);
+
+Then(
+  "I see the community rating as {string}",
+  async function (this: MyLibraryWorld, summary: string) {
+    await expect(this.page.locator(".rating-summary")).toContainText(summary);
+  },
+);
+
+Then("I see that there are no ratings yet", async function (this: MyLibraryWorld) {
+  await expect(this.page.locator(".rating-summary")).toContainText("No ratings yet");
+});
+
+Then(
+  "I see the community review {string}",
+  async function (this: MyLibraryWorld, review: string) {
+    await expect(this.page.locator(".community-reviews")).toContainText(review);
+  },
+);
+
+Then(
+  "I do not see the community review {string}",
+  async function (this: MyLibraryWorld, review: string) {
+    // After a deletion the whole list may be gone; either way the text is absent.
+    const list = this.page.locator(".community-reviews");
+    if ((await list.count()) > 0) {
+      await expect(list).not.toContainText(review);
+    }
+  },
+);
+
+Then(
+  "I see the card rating as {string}",
+  async function (this: MyLibraryWorld, summary: string) {
+    await expect(this.page.locator(".card-rating-summary")).toContainText(summary);
+  },
+);
+
+Then(
+  "I see the card rating for {string} as {string}",
+  async function (this: MyLibraryWorld, title: string, summary: string) {
+    const card = this.page
+      .locator(".book-card")
+      .filter({ has: this.page.getByRole("link", { name: title, exact: true }) });
+    await expect(card.locator(".card-rating-summary")).toContainText(summary);
+  },
+);
+
+When(
+  "I attempt directly a rating of {string}",
+  async function (this: MyLibraryWorld, rating: string) {
+    const isbn13 = this.page.url().split("/books/")[1];
+    this.apiStatus = await this.page.evaluate(async (target) => {
+      const res = await fetch(`/api/reviews/${target.isbn}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rating: Number(target.rating) }),
+      });
+      return res.status;
+    }, { isbn: isbn13, rating });
+  },
+);
+
+Then("the rating attempt is refused", async function (this: MyLibraryWorld) {
+  expect(this.apiStatus).toBe(400);
+});
+
+When("another reader attempts to edit my rating directly", async function (this: MyLibraryWorld) {
+  const isbn13 = this.page.url().split("/books/")[1];
+  this.apiStatus = await this.page.evaluate(async (targetIsbn) => {
+    const list = (await (await fetch(`/api/reviews/${targetIsbn}`)).json()) as {
+      reviews: Array<{ id: number; isMine: boolean }>;
+    };
+    const foreign = list.reviews.find((review) => !review.isMine);
+    if (!foreign) {
+      return 0;
+    }
+    const res = await fetch(`/api/reviews/${targetIsbn}/${foreign.id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ rating: 1, text: "Tampered." }),
+    });
+    return res.status;
+  }, isbn13);
+});
+
+When("another reader attempts to delete my rating directly", async function (this: MyLibraryWorld) {
+  const isbn13 = this.page.url().split("/books/")[1];
+  this.apiStatus = await this.page.evaluate(async (targetIsbn) => {
+    const list = (await (await fetch(`/api/reviews/${targetIsbn}`)).json()) as {
+      reviews: Array<{ id: number; isMine: boolean }>;
+    };
+    const foreign = list.reviews.find((review) => !review.isMine);
+    if (!foreign) {
+      return 0;
+    }
+    const res = await fetch(`/api/reviews/${targetIsbn}/${foreign.id}`, {
+      method: "DELETE",
+    });
+    return res.status;
+  }, isbn13);
+});
+
+When("I delete my rating and review", async function (this: MyLibraryWorld) {
+  await this.page.getByRole("button", { name: "Delete my rating and review" }).click();
+});
+
+Then("I see a rating deletion confirmation", async function (this: MyLibraryWorld) {
+  await expect(this.page.locator(".review-delete-confirm")).toBeVisible();
+});
+
+When("I cancel the rating deletion", async function (this: MyLibraryWorld) {
+  await this.page
+    .locator(".review-delete-confirm")
+    .getByRole("button", { name: "Cancel" })
+    .click();
+  await expect(this.page.locator(".review-delete-confirm")).toHaveCount(0);
+});
+
+When("I confirm the rating deletion", async function (this: MyLibraryWorld) {
+  await this.page
+    .locator(".review-delete-confirm")
+    .getByRole("button", { name: "Confirm deletion" })
+    .click();
+  await expect(this.page.locator(".review-delete-confirm")).toHaveCount(0);
+});

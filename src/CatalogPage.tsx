@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent, type MouseEvent } from "react";
 import { fetchJson } from "./api.js";
 import { navigate } from "./router.js";
 import type { Book, CatalogResponse } from "./book-types.js";
+import { formatRating } from "./ReviewPanel.js";
 
 type CatalogParams = {
   search: string;
@@ -238,6 +239,15 @@ export function CatalogPage() {
                     {book.pageCount !== null && <> · {book.pageCount} pages</>}
                   </p>
                   <p className="book-isbn">{book.isbn13}</p>
+                  {book.ratings.count === 0 ? (
+                    <p className="card-rating-summary">No ratings yet</p>
+                  ) : (
+                    <p className="card-rating-summary">
+                      <span className="card-rating-average">{formatRating(book.ratings.average as number)}</span>
+                      {" "}
+                      from {book.ratings.count === 1 ? "1 rating" : `${book.ratings.count} ratings`}
+                    </p>
+                  )}
                 </li>
               ))}
             </ul>

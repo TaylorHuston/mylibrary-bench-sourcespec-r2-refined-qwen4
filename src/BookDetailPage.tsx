@@ -4,6 +4,7 @@ import { useAuth } from "./auth.js";
 import { navigate } from "./router.js";
 import type { Book, Shelf } from "./book-types.js";
 import { ShelfPanel } from "./ShelfPanel.js";
+import { ReviewPanel } from "./ReviewPanel.js";
 
 type EditFields = {
   title: string;
@@ -38,6 +39,9 @@ export function BookDetailPage({ isbn13 }: { isbn13: string }) {
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Bumped whenever the shelf changes so the review panel's summary refreshes
+  // (a switch to did-not-finish changes which ratings count publicly).
+  const [reviewReloadKey, setReviewReloadKey] = useState(0);
 
   useEffect(() => {
     let alive = true;
@@ -176,7 +180,16 @@ export function BookDetailPage({ isbn13 }: { isbn13: string }) {
         )}
       </dl>
 
-      <ShelfPanel book={book} shelf={shelf} onShelfChange={setShelf} />
+      <ShelfPanel
+        book={book}
+        shelf={shelf}
+        onShelfChange={(next) => {
+          setShelf(next);
+          setReviewReloadKey((key) => key + 1);
+        }}
+      />
+
+      <ReviewPanel book={book} reloadKey={reviewReloadKey} />
 
       {isLibrarian && (
         <div className="curation">

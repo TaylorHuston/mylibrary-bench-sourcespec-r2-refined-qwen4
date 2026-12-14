@@ -1,3 +1,8 @@
+export type RatingSummary = {
+  average: number | null;
+  count: number;
+};
+
 export type Book = {
   isbn13: string;
   title: string;
@@ -6,6 +11,16 @@ export type Book = {
   publishYear: number | null;
   description: string | null;
   coverUrl: string | null;
+  ratings: RatingSummary;
+};
+
+export type Review = {
+  id: number;
+  author: string;
+  rating: number | null;
+  text: string | null;
+  isMine: boolean;
+  createdAt: string;
 };
 
 export type CatalogResponse = {
