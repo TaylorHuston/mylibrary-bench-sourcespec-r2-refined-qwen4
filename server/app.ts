@@ -1,0 +1,31 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import express, { type Express } from "express";
+import { prisma } from "./db.js";
+
+const currentDir = path.dirname(fileURLToPath(import.meta.url));
+const clientDistDir = path.resolve(currentDir, "..", "client");
+
+export function createApp(): Express {
+  const app = express();
+  app.use(express.json());
+
+  app.get("/health", async (_req, res) => {
+    try {
+      await prisma.$queryRaw`SELECT 1`;
+      res.status(200).json({ status: "ok", db: "ok" });
+    } catch {
+      res.status(503).json({ status: "error", db: "unavailable" });
+    }
+  });
+
+  if (fs.existsSync(clientDistDir)) {
+    app.use(express.static(clientDistDir));
+    app.get("/{*splat}", (_req, res) => {
+      res.sendFile(path.join(clientDistDir, "index.html"));
+    });
+  }
+
+  return app;
+}
