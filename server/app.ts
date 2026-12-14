@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import express, { type Express } from "express";
+import { authRouter, currentUser, requireAuth } from "./auth.js";
 import { prisma } from "./db.js";
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
@@ -18,6 +19,12 @@ export function createApp(): Express {
     } catch {
       res.status(503).json({ status: "error", db: "unavailable" });
     }
+  });
+
+  app.use("/api/auth", authRouter);
+
+  app.get("/api/me", requireAuth, (req, res) => {
+    res.json({ user: currentUser(req) });
   });
 
   if (fs.existsSync(clientDistDir)) {

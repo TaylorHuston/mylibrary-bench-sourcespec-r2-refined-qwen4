@@ -24,6 +24,82 @@ body {
   font-weight: 600;
 }
 
+.app-header nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem;
+}
+
+.nav-links {
+  display: flex;
+  gap: 1rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.nav-user {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.nav-role {
+  color: #52525b;
+  font-size: 0.875rem;
+}
+
+.nav-signout {
+  font: inherit;
+  padding: 0.25rem 0.75rem;
+}
+
+.login-page {
+  max-width: 24rem;
+  margin: 4rem auto;
+  padding: 0 1rem;
+}
+
+.login-card {
+  background: #ffffff;
+  border: 1px solid #e4e4e7;
+  border-radius: 8px;
+  padding: 1.5rem;
+}
+
+.form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin-bottom: 1rem;
+}
+
+.form-field input {
+  font: inherit;
+  padding: 0.5rem;
+}
+
+.field-error,
+.form-error {
+  color: #b91c1c;
+  margin: 0.25rem 0;
+  font-size: 0.875rem;
+}
+
+.login-card button {
+  font: inherit;
+  padding: 0.5rem 1rem;
+}
+
+.app-loading,
+.not-found-page {
+  padding: 2rem;
+  text-align: center;
+}
+
+
 .app-main {
   max-width: 64rem;
   margin: 0 auto;
