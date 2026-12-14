@@ -9,6 +9,8 @@ type LibraryParams = {
   status: ShelfStatus | "all";
   search: string;
   sort: "title" | "updated" | "rating";
+  // The reader's own tag filter selections (any-of), kept in the URL.
+  tags: string[];
 };
 
 const STATUS_VALUES: Array<ShelfStatus | "all"> = [
@@ -41,6 +43,12 @@ function readParams(): LibraryParams {
       : "all",
     search: params.get("search") ?? "",
     sort: sort === "updated" || sort === "rating" ? sort : "title",
+    // Tag labels are free-form: any non-blank selection is a valid filter.
+    tags: params
+      .getAll("tag")
+      .flatMap((value) => value.split(","))
+      .map((tag) => tag.trim())
+      .filter((tag) => tag.length > 0),
   };
 }
 
@@ -54,6 +62,9 @@ function buildQuery(params: LibraryParams): string {
   }
   if (params.sort !== "title") {
     query.set("sort", params.sort);
+  }
+  for (const tag of params.tags) {
+    query.append("tag", tag);
   }
   const text = query.toString();
   return text ? `?${text}` : "";
@@ -198,7 +209,16 @@ export function MyLibraryPage() {
   }
 
   const entries = data?.entries ?? [];
-  const filtering = params.status !== "all" || params.search !== "";
+  const availableTags = data?.availableTags ?? [];
+  const filtering =
+    params.status !== "all" || params.search !== "" || params.tags.length > 0;
+
+  function toggleTag(tag: string, selected: boolean): void {
+    const next = selected
+      ? [...params.tags, tag]
+      : params.tags.filter((current) => current !== tag);
+    updateParams({ ...params, tags: next });
+  }
 
   return (
     <section className="my-library">
@@ -295,6 +315,21 @@ export function MyLibraryPage() {
             ))}
           </select>
         </label>
+        {availableTags.length > 0 && (
+          <fieldset className="library-tags">
+            <legend>Filter by tag</legend>
+            {availableTags.map((tag) => (
+              <label key={tag}>
+                <input
+                  type="checkbox"
+                  checked={params.tags.includes(tag)}
+                  onChange={(event) => toggleTag(tag, event.target.checked)}
+                />
+                {tag}
+              </label>
+            ))}
+          </fieldset>
+        )}
       </div>
 
       {data === null ? (

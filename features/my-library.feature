@@ -202,10 +202,61 @@ Feature: Personal library and annual reading goal
       Then I see "Rated High Book" before "Rated Low Book" in my library
       And I see "Rated Low Book" before "Unrated Library Book" in my library
 
+  Rule: The library can be filtered by the reader's own tags
+    A tag filter narrows the list to shelf entries carrying a selected tag;
+    selecting several tags keeps entries carrying any of them (any-of). Tag
+    filters combine with the status filter, search, and sort; a tag filter
+    without matches shows the same clear empty state rather than an error.
+
+    Scenario: Filtering by a tag shows only the tagged books
+      Given a signed-in reader
+      When I add a book with ISBN "9780000006608"
+      Then I see a manual book entry form
+      When I enter the title "Tag Filter One"
+      And I submit the manual entry
+      Then I am on the book page for "9780000006608"
+      When I add the book to my shelf
+      And I add the tag "favorites" to the book
+      When I open the catalog page
+      When I add a book with ISBN "9780000006707"
+      Then I see a manual book entry form
+      When I enter the title "Tag Filter Two"
+      And I submit the manual entry
+      Then I am on the book page for "9780000006707"
+      When I add the book to my shelf
+      When I open the My Library page
+      And I filter my library by the tag "favorites"
+      Then I see "Tag Filter One" in my library
+      And I do not see "Tag Filter Two" in my library
+
+    Scenario: A tag filter combines with the status filter
+      Given a signed-in reader
+      When I add a book with ISBN "9780000006806"
+      Then I see a manual book entry form
+      When I enter the title "Combo Tag Book"
+      And I submit the manual entry
+      Then I am on the book page for "9780000006806"
+      When I add the book to my shelf
+      And I add the tag "favorites" to the book
+      And I set my shelf status to "finished"
+      When I open the My Library page
+      And I filter my library by the tag "favorites"
+      And I filter my library by "Reading"
+      Then I see no books match my library filters
+      When I open the My Library page
+      And I filter my library by the tag "favorites"
+      Then I see "Combo Tag Book" in my library
+
+    Scenario: A tag filter without matches shows an empty state
+      Given I am signed in as "reader2@mylibrary.local"
+      When I open the My Library page
+      And I open a My Library address filtered by an unused tag
+      Then I see no books match my library filters
+
   Rule: The browsing state is captured in a bookmarkable address
-    The chosen filter, search, and sort are captured in the address so a view can be
-    bookmarked and revisited; an unrecognized selection falls back to the default
-    view rather than failing.
+    The chosen filter, tag selection, search, and sort are captured in the
+    address so a view can be bookmarked and revisited; an unrecognized
+    selection falls back to the default view rather than failing.
 
     Scenario: A bookmarked library address revisits the same view
       Given a signed-in reader
@@ -232,6 +283,23 @@ Feature: Personal library and annual reading goal
       Then I am on the My Library page
       And the My Library filter shows "All books"
       And the My Library sort shows "Title A-to-Z"
+
+    Scenario: A bookmarked library address revisits the tag-filtered view
+      Given a signed-in reader
+      When I add a book with ISBN "9780000006905"
+      Then I see a manual book entry form
+      When I enter the title "Bookmark Tag Book"
+      And I submit the manual entry
+      Then I am on the book page for "9780000006905"
+      When I add the book to my shelf
+      And I add the tag "bookmarked" to the book
+      When I open the My Library page
+      And I filter my library by the tag "bookmarked"
+      And I remember the My Library address
+      And I open the My Library address again in a fresh visit
+      Then I am on the My Library page
+      And I see "Bookmark Tag Book" in my library
+      And the My Library tag filter shows "bookmarked"
 
   Rule: The reader keeps a personal annual reading goal per calendar year
     Each calendar year has its own goal, defaulting to the current calendar year. The

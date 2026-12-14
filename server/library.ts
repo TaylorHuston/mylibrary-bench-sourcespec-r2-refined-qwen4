@@ -29,6 +29,8 @@ export type LibraryEntryDto = {
   // The reader's own quarter-star rating for the book, shown as recorded
   // (including on dnf entries — DNF exclusion only applies to public averages).
   rating: number | null;
+  // The reader's own private tags on this shelf entry (Story 06).
+  tags: string[];
   updatedAt: string;
 };
 
@@ -37,6 +39,10 @@ export type LibraryResponse = {
   status: LibraryStatus | "all";
   search: string;
   sort: LibrarySort;
+  // The reader's selected tag filters (any-of), as submitted.
+  tags: string[];
+  // Every distinct tag across the reader's entries, for the filter controls.
+  availableTags: string[];
   total: number;
 };
 
@@ -71,6 +77,28 @@ function parseStatus(input: unknown): LibraryStatus | "all" | null {
 
 function parseSort(input: unknown): LibrarySort {
   return input === "updated" || input === "rating" ? input : "title";
+}
+
+/**
+ * Collect the reader's tag filter selections. Both repeated (`tag=a&tag=b`)
+ * and comma-separated (`tag=a,b`) forms are accepted; labels are trimmed and
+ * blanks dropped. Selections are any-of and compared case-insensitively.
+ */
+function parseTags(input: unknown): string[] {
+  const raw = Array.isArray(input) ? input : input === undefined ? [] : [input];
+  const tags: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string") {
+      continue;
+    }
+    for (const part of item.split(",")) {
+      const label = part.trim();
+      if (label) {
+        tags.push(label);
+      }
+    }
+  }
+  return tags;
 }
 
 function parseYear(input: unknown): number | null {
@@ -117,10 +145,11 @@ libraryRouter.get("/", async (req: Request, res: Response) => {
   }
   const search = typeof req.query.search === "string" ? req.query.search.trim() : "";
   const sort = parseSort(req.query.sort);
+  const tags = parseTags(req.query.tag);
 
   const entries = await prisma.shelfEntry.findMany({
     where: { userId },
-    include: { book: true },
+    include: { book: true, tags: true },
   });
 
   // The reader's own ratings for the same books (personal rating display).
@@ -145,8 +174,15 @@ libraryRouter.get("/", async (req: Request, res: Response) => {
     stoppedReason: entry.stoppedReason,
     finishedAt: entry.finishedAt ? entry.finishedAt.toISOString() : null,
     rating: ratingByIsbn.get(entry.isbn13) ?? null,
+    tags: entry.tags.map((tag) => tag.label),
     updatedAt: entry.updatedAt.toISOString(),
   }));
+
+  // Every distinct tag across the reader's own entries, for the filter UI —
+  // computed before tag narrowing so deselecting a filter stays possible.
+  const availableTags = [...new Set(rows.flatMap((row) => row.tags))].sort((a, b) =>
+    a.localeCompare(b),
+  );
 
   if (status !== "all") {
     rows = rows.filter((row) => row.status === status);
@@ -158,6 +194,11 @@ libraryRouter.get("/", async (req: Request, res: Response) => {
         row.title.toLowerCase().includes(term) ||
         row.authors.some((author) => author.toLowerCase().includes(term)),
     );
+  }
+  if (tags.length > 0) {
+    // Any-of over the reader's selected tags, case-insensitively.
+    const keys = new Set(tags.map((tag) => tag.toLowerCase()));
+    rows = rows.filter((row) => row.tags.some((tag) => keys.has(tag.toLowerCase())));
   }
 
   if (sort === "updated") {
@@ -185,6 +226,8 @@ libraryRouter.get("/", async (req: Request, res: Response) => {
     status,
     search,
     sort,
+    tags,
+    availableTags,
     total: rows.length,
   };
   res.json(body);

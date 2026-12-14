@@ -4,18 +4,23 @@ Feature: Librarian curation of catalog books
   So that the shared catalog stays trustworthy
 
   Rule: Only librarians can see or invoke curation of a book
+    Curation covers correcting metadata, deleting the book, and managing the
+    book's shared content warnings. Readers never see the curation controls
+    and their direct attempts are refused.
 
     Scenario: A librarian sees the curation controls on a book page
       Given I am signed in as "librarian@mylibrary.local"
       When I open the book page for "9780441172719"
       Then I see an "Edit metadata" control
       And I see a "Delete book" control
+      And I see an "Add warning" control
 
     Scenario: A reader does not see curation controls
       Given a signed-in reader
       When I open the book page for "9780441172719"
       Then I do not see an "Edit metadata" control
       And I do not see a "Delete book" control
+      And I do not see an "Add warning" control
 
     Scenario: A reader attempting to change a book directly is refused
       Given a signed-in reader

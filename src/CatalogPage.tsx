@@ -9,6 +9,8 @@ type CatalogParams = {
   sort: "title" | "year";
   dir: "asc" | "desc";
   page: number;
+  // Content-warning exclusions (any match hides the book), kept in the URL.
+  exclude: string[];
 };
 
 function readParams(): CatalogParams {
@@ -19,6 +21,12 @@ function readParams(): CatalogParams {
     sort: params.get("sort") === "year" ? "year" : "title",
     dir: params.get("dir") === "desc" ? "desc" : "asc",
     page: Number.isInteger(rawPage) && rawPage >= 1 ? rawPage : 1,
+    // Warning labels are free-form: any non-blank selection is a valid exclusion.
+    exclude: params
+      .getAll("exclude")
+      .flatMap((value) => value.split(","))
+      .map((label) => label.trim())
+      .filter((label) => label.length > 0),
   };
 }
 
@@ -35,6 +43,9 @@ function buildQuery(params: CatalogParams): string {
   }
   if (params.page > 1) {
     query.set("page", String(params.page));
+  }
+  for (const label of params.exclude) {
+    query.append("exclude", label);
   }
   const text = query.toString();
   return text ? `?${text}` : "";
@@ -95,6 +106,14 @@ export function CatalogPage() {
 
   function updateParams(next: CatalogParams): void {
     navigate(`/catalog${buildQuery(next)}`);
+  }
+
+  // Toggling an exclusion changes the result set, so pagination resets to 1.
+  function toggleExclusion(label: string, selected: boolean): void {
+    const next = selected
+      ? [...params.exclude, label]
+      : params.exclude.filter((current) => current !== label);
+    updateParams({ ...params, exclude: next, page: 1 });
   }
 
   function submitSearch(event: FormEvent): void {
@@ -203,6 +222,21 @@ export function CatalogPage() {
             <option value="desc">Descending</option>
           </select>
         </label>
+        {(data?.availableWarnings.length ?? 0) > 0 && (
+          <fieldset className="catalog-warnings">
+            <legend>Exclude content warnings</legend>
+            {(data?.availableWarnings ?? []).map((warning) => (
+              <label key={warning}>
+                <input
+                  type="checkbox"
+                  checked={params.exclude.includes(warning)}
+                  onChange={(event) => toggleExclusion(warning, event.target.checked)}
+                />
+                {warning}
+              </label>
+            ))}
+          </fieldset>
+        )}
       </form>
 
       {loadError && (

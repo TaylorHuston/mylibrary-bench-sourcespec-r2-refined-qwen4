@@ -5,6 +5,7 @@ import express, { type Express } from "express";
 import { authRouter, currentUser, requireAuth } from "./auth.js";
 import { booksRouter } from "./books.js";
 import { shelvesRouter } from "./shelves.js";
+import { tagsRouter } from "./tags.js";
 import { reviewsRouter } from "./reviews.js";
 import { goalRouter, libraryRouter } from "./library.js";
 import { prisma } from "./db.js";
@@ -28,6 +29,7 @@ export function createApp(): Express {
   app.use("/api/auth", authRouter);
   app.use("/api/books", booksRouter);
   app.use("/api/shelves", shelvesRouter);
+  app.use("/api/shelves", tagsRouter);
   app.use("/api/reviews", reviewsRouter);
   app.use("/api/library", libraryRouter);
   app.use("/api/goal", goalRouter);

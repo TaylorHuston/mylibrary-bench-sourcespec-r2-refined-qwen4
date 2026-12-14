@@ -96,6 +96,7 @@ export class MyLibraryWorld extends World {
   libraryUrl = "";
   goalCount?: number;
   apiStatus?: number;
+  myTagId?: number;
 
   get appUrl(): string {
     return baseUrl;
@@ -138,6 +139,7 @@ Before(async function ({ gherkinDocument, pickle }) {
   this.libraryUrl = "";
   this.goalCount = undefined;
   this.apiStatus = undefined;
+  this.myTagId = undefined;
   this.isbnMock = isbnMock!;
   await this.isbnMock.reset();
   this.context = await browser!.newContext();

@@ -3,6 +3,7 @@ import { prisma } from "./db.js";
 import { requireAuth, requireRole } from "./auth.js";
 import { canonicalizeIsbn, isValidIsbn13 } from "./isbn.js";
 import { ratingSummariesFor, type RatingSummary } from "./reviews.js";
+import { validLabel, MAX_TAG_LENGTH } from "./tags.js";
 
 const PAGE_SIZE = 8;
 const ISBN_TIMEOUT_MS = 3_000;
@@ -17,6 +18,8 @@ export type BookDto = {
   coverUrl: string | null;
   // Public community rating picture: average over qualifying ratings and count.
   ratings: RatingSummary;
+  // Shared content warnings on the book: free-form librarian-managed labels.
+  contentWarnings: string[];
 };
 
 type BookRow = {
@@ -31,7 +34,26 @@ type BookRow = {
 
 const EMPTY_SUMMARY: RatingSummary = { average: null, count: 0 };
 
-function toDto(book: BookRow, ratings: RatingSummary = EMPTY_SUMMARY): BookDto {
+/** Stored content-warning labels for several books, keyed by ISBN. */
+async function warningsByBook(isbn13s: string[]): Promise<Map<string, string[]>> {
+  const warnings = await prisma.contentWarning.findMany({
+    where: { isbn13: { in: isbn13s } },
+    orderBy: { label: "asc" },
+  });
+  const byBook = new Map<string, string[]>();
+  for (const warning of warnings) {
+    const list = byBook.get(warning.isbn13) ?? [];
+    list.push(warning.label);
+    byBook.set(warning.isbn13, list);
+  }
+  return byBook;
+}
+
+function toDto(
+  book: BookRow,
+  ratings: RatingSummary = EMPTY_SUMMARY,
+  contentWarnings: string[] = [],
+): BookDto {
   let authors: string[] = [];
   try {
     const parsed = JSON.parse(book.authors) as unknown;
@@ -50,6 +72,7 @@ function toDto(book: BookRow, ratings: RatingSummary = EMPTY_SUMMARY): BookDto {
     description: book.description,
     coverUrl: book.coverUrl,
     ratings,
+    contentWarnings,
   };
 }
 
@@ -115,11 +138,34 @@ async function lookupExternal(isbn13: string): Promise<BookDto | null> {
       description: optionalString(data.description),
       coverUrl: optionalString(data.coverUrl),
       ratings: EMPTY_SUMMARY,
+      contentWarnings: [],
     };
   } catch {
     // Down, slow (timeout), or malformed: caller falls back to manual entry.
     return null;
   }
+}
+
+/**
+ * Collect excluded content-warning labels from the query. Both repeated
+ * (`exclude=a&exclude=b`) and comma-separated (`exclude=a,b`) forms are
+ * accepted; labels are trimmed, blanks dropped, and compared case-insensitively.
+ */
+function parseExclusions(input: unknown): string[] {
+  const raw = Array.isArray(input) ? input : input === undefined ? [] : [input];
+  const labels: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string") {
+      continue;
+    }
+    for (const part of item.split(",")) {
+      const label = part.trim();
+      if (label) {
+        labels.push(label);
+      }
+    }
+  }
+  return labels;
 }
 
 export const booksRouter = Router();
@@ -141,7 +187,7 @@ booksRouter.get("/", async (req: Request, res: Response) => {
   // the ordered rows; pagination is applied afterwards.
   const all = await prisma.book.findMany({ orderBy });
   const term = search.toLowerCase();
-  const matches = term
+  let matches = term
     ? all.filter(
         (book) =>
           book.title.toLowerCase().includes(term) ||
@@ -149,14 +195,35 @@ booksRouter.get("/", async (req: Request, res: Response) => {
           book.isbn13.includes(term),
       )
     : all;
+
+  // Content-warning exclusion: a book carrying ANY selected warning is hidden.
+  // Applied before pagination so excluded books never occupy a page slot.
+  const exclusions = parseExclusions(req.query.exclude);
+  if (exclusions.length > 0) {
+    const keys = new Set(exclusions.map((label) => label.toLowerCase()));
+    const warnings = await prisma.contentWarning.findMany();
+    const excluded = new Set(
+      warnings.filter((w) => keys.has(w.labelKey)).map((w) => w.isbn13),
+    );
+    matches = matches.filter((book) => !excluded.has(book.isbn13));
+  }
+
   const total = matches.length;
   const books = matches.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
   // Cards show the public rating summary (average + count over qualifying ratings).
   const summaries = await ratingSummariesFor(books.map((book) => book.isbn13));
+  const warnings = await warningsByBook(books.map((book) => book.isbn13));
+  // Distinct warning labels across the whole catalog drive the exclusion UI.
+  const allWarnings = await prisma.contentWarning.findMany({
+    distinct: ["labelKey"],
+    orderBy: { label: "asc" },
+  });
 
   res.json({
-    books: books.map((book) => toDto(book, summaries.get(book.isbn13) ?? EMPTY_SUMMARY)),
+    books: books.map((book) =>
+      toDto(book, summaries.get(book.isbn13) ?? EMPTY_SUMMARY, warnings.get(book.isbn13) ?? []),
+    ),
     total,
     page,
     pageSize: PAGE_SIZE,
@@ -164,6 +231,8 @@ booksRouter.get("/", async (req: Request, res: Response) => {
     sort,
     dir,
     search,
+    exclude: exclusions,
+    availableWarnings: allWarnings.map((warning) => warning.label),
   });
 });
 
@@ -179,7 +248,10 @@ booksRouter.get("/:isbn13", async (req: Request, res: Response) => {
     return;
   }
   const summaries = await ratingSummariesFor([isbn13]);
-  res.json({ book: toDto(book, summaries.get(isbn13) ?? EMPTY_SUMMARY) });
+  const warnings = await warningsByBook([isbn13]);
+  res.json({
+    book: toDto(book, summaries.get(isbn13) ?? EMPTY_SUMMARY, warnings.get(isbn13) ?? []),
+  });
 });
 
 booksRouter.post("/", async (req: Request, res: Response) => {
@@ -313,3 +385,79 @@ booksRouter.delete("/:isbn13", requireRole("librarian"), async (req: Request, re
   await prisma.book.delete({ where: { isbn13 } });
   res.json({ ok: true });
 });
+
+// --- Shared content warnings (Story 06) ------------------------------------
+// Warnings belong to the catalog book, not to any reader. Mutating them is
+// librarian-only (403 for readers, 401 signed out); every signed-in reader
+// sees them on the book page. Labels are trimmed free-form text and are
+// deduplicated case-insensitively per book ("Violence" and "violence" keep
+// the single stored label).
+
+booksRouter.post(
+  "/:isbn13/warnings",
+  requireRole("librarian"),
+  async (req: Request, res: Response) => {
+    const isbn13 = isbnParam(req);
+    if (!isValidIsbn13(isbn13)) {
+      res.status(404).json({ error: "Book not found." });
+      return;
+    }
+    const book = await prisma.book.findUnique({ where: { isbn13 } });
+    if (!book) {
+      res.status(404).json({ error: "Book not found." });
+      return;
+    }
+    const label = validLabel((req.body ?? {}).label);
+    if (label === null) {
+      res
+        .status(400)
+        .json({ error: `A warning must be text of 1 to ${MAX_TAG_LENGTH} characters.` });
+      return;
+    }
+    const labelKey = label.toLowerCase();
+    const existing = await prisma.contentWarning.findUnique({
+      where: { isbn13_labelKey: { isbn13, labelKey } },
+    });
+    if (!existing) {
+      await prisma.contentWarning.create({ data: { isbn13, label, labelKey } });
+    }
+    const warnings = await warningsByBook([isbn13]);
+    res
+      .status(existing ? 200 : 201)
+      .json({ contentWarnings: warnings.get(isbn13) ?? [], created: !existing });
+  },
+);
+
+booksRouter.delete(
+  "/:isbn13/warnings",
+  requireRole("librarian"),
+  async (req: Request, res: Response) => {
+    const isbn13 = isbnParam(req);
+    if (!isValidIsbn13(isbn13)) {
+      res.status(404).json({ error: "Book not found." });
+      return;
+    }
+    const book = await prisma.book.findUnique({ where: { isbn13 } });
+    if (!book) {
+      res.status(404).json({ error: "Book not found." });
+      return;
+    }
+    const label = validLabel((req.body ?? {}).label);
+    if (label === null) {
+      res
+        .status(400)
+        .json({ error: `A warning must be text of 1 to ${MAX_TAG_LENGTH} characters.` });
+      return;
+    }
+    const existing = await prisma.contentWarning.findUnique({
+      where: { isbn13_labelKey: { isbn13, labelKey: label.toLowerCase() } },
+    });
+    if (!existing) {
+      res.status(404).json({ error: "Content warning not found." });
+      return;
+    }
+    await prisma.contentWarning.delete({ where: { id: existing.id } });
+    const warnings = await warningsByBook([isbn13]);
+    res.json({ contentWarnings: warnings.get(isbn13) ?? [] });
+  },
+);

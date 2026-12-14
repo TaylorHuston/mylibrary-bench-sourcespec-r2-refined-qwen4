@@ -53,6 +53,7 @@ model Book {
   updatedAt   DateTime    @updatedAt
   shelfEntries ShelfEntry[]
   reviews      Review[]
+  contentWarnings ContentWarning[]
 }
 
 model ShelfEntry {
@@ -70,8 +71,36 @@ model ShelfEntry {
   stoppedReason   String?
   createdAt       DateTime    @default(now())
   updatedAt       DateTime    @updatedAt
+  tags            ShelfTag[]
 
   @@unique([userId, isbn13])
+}
+
+// A reader's private tag on their own shelf entry. Tags die with the shelf
+// entry (cascade) and are never shared between readers. `labelKey` is the
+// trimmed, lowercased label so "Cozy" and "cozy" deduplicate to one tag.
+model ShelfTag {
+  id           Int        @id @default(autoincrement())
+  shelfEntry   ShelfEntry @relation(fields: [shelfEntryId], references: [id], onDelete: Cascade)
+  shelfEntryId Int
+  label        String
+  labelKey     String
+  createdAt    DateTime   @default(now())
+
+  @@unique([shelfEntryId, labelKey])
+}
+
+// A shared content warning on a catalog book, managed by librarians and
+// visible to every reader. `labelKey` gives case-insensitive dedupe per book.
+model ContentWarning {
+  id        Int      @id @default(autoincrement())
+  book      Book     @relation(fields: [isbn13], references: [isbn13], onDelete: Cascade)
+  isbn13    String
+  label     String
+  labelKey  String
+  createdAt DateTime @default(now())
+
+  @@unique([isbn13, labelKey])
 }
 
 model Review {

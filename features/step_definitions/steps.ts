@@ -741,6 +741,10 @@ Then(
 When(
   "I rate the book {string} stars",
   async function (this: MyLibraryWorld, rating: string) {
+    // Let the book page's in-flight fetches settle first: the review panel
+    // fills the rating control from stored data when its fetch resolves, and
+    // selecting before that could be overwritten by the late fill.
+    await this.page.waitForLoadState("networkidle");
     await this.page.locator(".review-form").getByLabel("Your rating").selectOption(rating);
   },
 );
@@ -748,6 +752,7 @@ When(
 When(
   "I rate the book {string} stars with the review {string}",
   async function (this: MyLibraryWorld, rating: string, review: string) {
+    await this.page.waitForLoadState("networkidle");
     await this.page.locator(".review-form").getByLabel("Your rating").selectOption(rating);
     await this.page.locator(".review-form").getByLabel("Your review").fill(review);
   },
@@ -1188,4 +1193,290 @@ When(
 
 Then("the goal attempt is refused", async function (this: MyLibraryWorld) {
   expect(this.apiStatus).toBe(400);
+});
+
+// --- Story 06: personal reader tags & canonical content warnings -----------
+
+When(
+  "I add the tag {string} to the book",
+  async function (this: MyLibraryWorld, label: string) {
+    await this.page.locator(".shelf-tag-form").getByLabel("New tag").fill(label);
+    await this.page.getByRole("button", { name: "Add tag" }).click();
+    await expect(this.page.locator(".shelf-tag-label", { hasText: label }).first()).toBeVisible();
+    // Record the stored tag id so a later "another reader" step can attempt
+    // to remove exactly this tag through the API.
+    const isbn13 = this.page.url().split("/books/")[1];
+    this.myTagId = await this.page.evaluate(
+      async ({ isbn, tag }) => {
+        const res = await fetch(`/api/shelves/${isbn}`);
+        const body = (await res.json()) as {
+          shelf?: { tags?: Array<{ id: number; label: string }> };
+        };
+        const found = body.shelf?.tags?.find((entry) => entry.label === tag);
+        return found ? found.id : 0;
+      },
+      { isbn: isbn13, tag: label },
+    );
+  },
+);
+
+Then(
+  "I see the tag {string} on the book page",
+  async function (this: MyLibraryWorld, label: string) {
+    await expect(
+      this.page.locator(".shelf-tags").locator(".shelf-tag-label", { hasText: label }).first(),
+    ).toBeVisible();
+  },
+);
+
+Then(
+  "I do not see the tag {string} on the book page",
+  async function (this: MyLibraryWorld, label: string) {
+    await expect(
+      this.page.locator(".shelf-tags").locator(".shelf-tag-label", { hasText: label }),
+    ).toHaveCount(0);
+  },
+);
+
+Then("I see no tags on the book page", async function (this: MyLibraryWorld) {
+  await expect(this.page.locator(".shelf-tags-empty")).toBeVisible();
+  await expect(this.page.locator(".shelf-tag")).toHaveCount(0);
+});
+
+Then("I see only one tag on the book page", async function (this: MyLibraryWorld) {
+  await expect(this.page.locator(".shelf-tag")).toHaveCount(1);
+});
+
+When("I remove the tag {string}", async function (this: MyLibraryWorld, label: string) {
+  await this.page
+    .locator(".shelf-tag", { has: this.page.locator(".shelf-tag-label", { hasText: label }) })
+    .getByRole("button", { name: `Remove tag ${label}` })
+    .click();
+});
+
+When(
+  "I attempt directly to add the tag {string} without shelving the book",
+  async function (this: MyLibraryWorld, label: string) {
+    const isbn13 = this.page.url().split("/books/")[1];
+    this.apiStatus = await this.page.evaluate(
+      async ({ isbn, tag }) => {
+        const res = await fetch(`/api/shelves/${isbn}/tags`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ label: tag }),
+        });
+        return res.status;
+      },
+      { isbn: isbn13, tag: label },
+    );
+  },
+);
+
+Then(
+  "the tag attempt is refused because the book is not shelved",
+  async function (this: MyLibraryWorld) {
+    expect(this.apiStatus).toBe(409);
+  },
+);
+
+When("I attempt directly to add the blank tag", async function (this: MyLibraryWorld) {
+  const isbn13 = this.page.url().split("/books/")[1];
+  this.apiStatus = await this.page.evaluate(async (isbn) => {
+    const res = await fetch(`/api/shelves/${isbn}/tags`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ label: "   " }),
+    });
+    return res.status;
+  }, isbn13);
+});
+
+When("I attempt directly to add an overlong tag", async function (this: MyLibraryWorld) {
+  const isbn13 = this.page.url().split("/books/")[1];
+  this.apiStatus = await this.page.evaluate(async (isbn) => {
+    const res = await fetch(`/api/shelves/${isbn}/tags`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ label: "x".repeat(51) }),
+    });
+    return res.status;
+  }, isbn13);
+});
+
+Then("the tag attempt is refused", async function (this: MyLibraryWorld) {
+  expect(this.apiStatus).toBe(400);
+});
+
+When(
+  "another reader attempts to remove my tag directly",
+  async function (this: MyLibraryWorld) {
+    const isbn13 = this.page.url().split("/books/")[1];
+    this.apiStatus = await this.page.evaluate(
+      async ({ isbn, tag }) => {
+        const res = await fetch(`/api/shelves/${isbn}/tags/${tag}`, { method: "DELETE" });
+        return res.status;
+      },
+      { isbn: isbn13, tag: this.myTagId },
+    );
+  },
+);
+
+Then(
+  "the tag removal attempt is refused as not found",
+  async function (this: MyLibraryWorld) {
+    expect(this.apiStatus).toBe(404);
+  },
+);
+
+When("a tag request is made without signing in", async function (this: MyLibraryWorld) {
+  this.apiResponse = await fetch(`${this.appUrl}/api/shelves/9780441172719/tags`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ label: "sneaky" }),
+  });
+});
+
+When(
+  "I add the content warning {string} to the book",
+  async function (this: MyLibraryWorld, label: string) {
+    await this.page.locator(".warning-manager-form").getByLabel("New content warning").fill(label);
+    await this.page.getByRole("button", { name: "Add warning" }).click();
+    await expect(
+      this.page.locator(".book-warnings").locator(".book-warning", { hasText: label }).first(),
+    ).toBeVisible();
+  },
+);
+
+Then(
+  "I see the content warning {string} on the book page",
+  async function (this: MyLibraryWorld, label: string) {
+    await expect(
+      this.page
+        .locator(".book-warnings")
+        .locator(".book-warning", { hasText: label })
+        .first(),
+    ).toBeVisible();
+  },
+);
+
+Then(
+  "I do not see the content warning {string} on the book page",
+  async function (this: MyLibraryWorld, label: string) {
+    const list = this.page.locator(".book-warnings");
+    if ((await list.count()) > 0) {
+      await expect(list.locator(".book-warning", { hasText: label })).toHaveCount(0);
+    }
+  },
+);
+
+Then("I see only one content warning on the book page", async function (this: MyLibraryWorld) {
+  await expect(this.page.locator(".book-warning")).toHaveCount(1);
+});
+
+When("I remove the content warning {string}", async function (this: MyLibraryWorld, label: string) {
+  await this.page
+    .getByRole("button", { name: `Remove content warning ${label}` })
+    .click();
+});
+
+When(
+  "I attempt directly to add the content warning {string} to the book",
+  async function (this: MyLibraryWorld, label: string) {
+    const isbn13 = this.page.url().split("/books/")[1];
+    this.apiStatus = await this.page.evaluate(
+      async ({ isbn, warning }) => {
+        const res = await fetch(`/api/books/${isbn}/warnings`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ label: warning }),
+        });
+        return res.status;
+      },
+      { isbn: isbn13, label },
+    );
+  },
+);
+
+Then("the warning attempt is refused", async function (this: MyLibraryWorld) {
+  expect(this.apiStatus).toBe(400);
+});
+
+Then(
+  "the warning attempt is refused as not authorized",
+  async function (this: MyLibraryWorld) {
+    expect(this.apiStatus).toBe(403);
+  },
+);
+
+When("I attempt directly to add the blank warning", async function (this: MyLibraryWorld) {
+  const isbn13 = this.page.url().split("/books/")[1];
+  this.apiStatus = await this.page.evaluate(async (isbn) => {
+    const res = await fetch(`/api/books/${isbn}/warnings`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ label: "" }),
+    });
+    return res.status;
+  }, isbn13);
+});
+
+When("I attempt directly to add an overlong warning", async function (this: MyLibraryWorld) {
+  const isbn13 = this.page.url().split("/books/")[1];
+  this.apiStatus = await this.page.evaluate(async (isbn) => {
+    const res = await fetch(`/api/books/${isbn}/warnings`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ label: "y".repeat(51) }),
+    });
+    return res.status;
+  }, isbn13);
+});
+
+When(
+  "I filter my library by the tag {string}",
+  async function (this: MyLibraryWorld, label: string) {
+    await this.page.locator(".library-tags").getByLabel(label).check();
+    await this.page.waitForURL((url) => url.searchParams.getAll("tag").includes(label));
+  },
+);
+
+Then(
+  "the My Library tag filter shows {string}",
+  async function (this: MyLibraryWorld, label: string) {
+    await expect(this.page.locator(".library-tags").getByLabel(label)).toBeChecked();
+  },
+);
+
+When(
+  "I open a My Library address filtered by an unused tag",
+  async function (this: MyLibraryWorld) {
+    await this.page.goto(`${this.appUrl}/my-library?tag=${encodeURIComponent("zzz-unused-tag")}`);
+  },
+);
+
+When(
+  "I exclude the content warning {string}",
+  async function (this: MyLibraryWorld, label: string) {
+    await this.page.locator(".catalog-warnings").getByLabel(label).check();
+    // The stored label may differ in casing (dedupe keeps the first spelling),
+    // and exclusions are matched case-insensitively, so compare case-insensitively.
+    await this.page.waitForURL(
+      (url) =>
+        url.searchParams
+          .getAll("exclude")
+          .some((value) => value.toLowerCase() === label.toLowerCase()),
+    );
+  },
+);
+
+Then(
+  "the content warning exclusion {string} is still applied",
+  async function (this: MyLibraryWorld, label: string) {
+    await expect(this.page.locator(".catalog-warnings").getByLabel(label)).toBeChecked();
+  },
+);
+
+When("I remember the exclusion catalog address", async function (this: MyLibraryWorld) {
+  this.catalogUrl = this.page.url();
+  expect(this.catalogUrl).toContain("exclude=");
 });

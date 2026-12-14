@@ -22,3 +22,21 @@ Feature: Book detail page
       Given a signed-in reader
       When I open the book page for "9780000000002"
       Then I see a "book not found" state
+
+  Rule: A book page shows the reader's own tags and the book's shared content warnings
+    When present, the book page lists the signed-in reader's private tags on
+    their shelf entry and the book's shared content warnings for every reader.
+
+    Scenario: The book page shows my tags and the book's content warnings
+      Given I am signed in as "librarian@mylibrary.local"
+      When I add a book with ISBN "9780000007001"
+      Then I see a manual book entry form
+      When I enter the title "Showcase Book"
+      And I submit the manual entry
+      Then I am on the book page for "9780000007001"
+      When I add the content warning "violence" to the book
+      Then I see the content warning "violence" on the book page
+      When I add the book to my shelf
+      And I add the tag "showcase" to the book
+      Then I see the tag "showcase" on the book page
+      And I see the content warning "violence" on the book page

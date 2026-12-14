@@ -28,6 +28,7 @@ export function ShelfPanel({ book, shelf, onShelfChange }: ShelfPanelProps) {
   const [progressValue, setProgressValue] = useState("");
   const [progressUnit, setProgressUnit] = useState<"pages" | "percent">("pages");
   const [notes, setNotes] = useState("");
+  const [tagDraft, setTagDraft] = useState("");
 
   // Keep the note draft in step with the stored note as the shelf loads/changes.
   useEffect(() => {
@@ -127,6 +128,48 @@ export function ShelfPanel({ book, shelf, onShelfChange }: ShelfPanelProps) {
       return;
     }
     setError(body?.error ?? "Could not save your notes. Please try again.");
+  }
+
+  // Private tags: add or remove the reader's own tags on this shelf entry.
+  async function addTag(event: FormEvent): Promise<void> {
+    event.preventDefault();
+    if (busy || !tagDraft.trim()) {
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    const { status: httpStatus, body } = await fetchJson<{ tags?: Shelf["tags"]; error?: string }>(
+      `/api/shelves/${book.isbn13}/tags`,
+      { method: "POST", body: JSON.stringify({ label: tagDraft }) },
+    );
+    setBusy(false);
+    if ((httpStatus === 200 || httpStatus === 201) && body?.tags && shelf) {
+      onShelfChange({ ...shelf, tags: body.tags });
+      setTagDraft("");
+      return;
+    }
+    setError(body?.error ?? "Could not add that tag. Please try again.");
+  }
+
+  async function removeTag(tagId: number): Promise<void> {
+    if (busy) {
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    const { status: httpStatus, body } = await fetchJson<{ error?: string }>(
+      `/api/shelves/${book.isbn13}/tags/${tagId}`,
+      { method: "DELETE" },
+    );
+    setBusy(false);
+    if (httpStatus === 200 && shelf) {
+      onShelfChange({
+        ...shelf,
+        tags: shelf.tags.filter((tag) => tag.id !== tagId),
+      });
+      return;
+    }
+    setError(body?.error ?? "Could not remove that tag. Please try again.");
   }
 
   async function remove(): Promise<void> {
@@ -282,6 +325,43 @@ export function ShelfPanel({ book, shelf, onShelfChange }: ShelfPanelProps) {
           {busy ? "Saving…" : "Save notes"}
         </button>
       </form>
+
+      <section className="shelf-tags" aria-label="My tags">
+        <h3>My tags</h3>
+        {shelf.tags.length === 0 ? (
+          <p className="shelf-tags-empty">No tags yet.</p>
+        ) : (
+          <ul className="shelf-tags-list">
+            {shelf.tags.map((tag) => (
+              <li key={tag.id} className="shelf-tag">
+                <span className="shelf-tag-label">{tag.label}</span>
+                <button
+                  type="button"
+                  disabled={busy}
+                  aria-label={`Remove tag ${tag.label}`}
+                  onClick={() => void removeTag(tag.id)}
+                >
+                  ×
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <form className="shelf-tag-form" onSubmit={(event) => void addTag(event)}>
+          <label>
+            New tag
+            <input
+              value={tagDraft}
+              onChange={(event) => setTagDraft(event.target.value)}
+              maxLength={50}
+              placeholder="e.g. re-read"
+            />
+          </label>
+          <button type="submit" disabled={busy || !tagDraft.trim()}>
+            {busy ? "Adding…" : "Add tag"}
+          </button>
+        </form>
+      </section>
 
       {!confirmingRemove ? (
         <button type="button" disabled={busy} onClick={() => setConfirmingRemove(true)}>

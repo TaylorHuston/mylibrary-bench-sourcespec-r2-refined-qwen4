@@ -145,6 +145,49 @@ export function BookDetailPage({ isbn13 }: { isbn13: string }) {
     );
   }
 
+  // Shared content warnings: librarian-only mutations, visible to all readers.
+  async function addWarning(label: string): Promise<void> {
+    if (busy || !label.trim()) {
+      return;
+    }
+    setBusy(true);
+    setActionError(null);
+    const { status, body } = await fetchJson<{
+      contentWarnings?: string[];
+      error?: string;
+    }>(`/api/books/${isbn13}/warnings`, {
+      method: "POST",
+      body: JSON.stringify({ label }),
+    });
+    setBusy(false);
+    if ((status === 200 || status === 201) && body?.contentWarnings && book) {
+      setBook({ ...book, contentWarnings: body.contentWarnings });
+      return;
+    }
+    setActionError(body?.error ?? "Could not add that warning. Please try again.");
+  }
+
+  async function removeWarning(label: string): Promise<void> {
+    if (busy || !book) {
+      return;
+    }
+    setBusy(true);
+    setActionError(null);
+    const { status, body } = await fetchJson<{
+      contentWarnings?: string[];
+      error?: string;
+    }>(`/api/books/${isbn13}/warnings`, {
+      method: "DELETE",
+      body: JSON.stringify({ label }),
+    });
+    setBusy(false);
+    if (status === 200 && body?.contentWarnings) {
+      setBook({ ...book, contentWarnings: body.contentWarnings });
+      return;
+    }
+    setActionError(body?.error ?? "Could not remove that warning. Please try again.");
+  }
+
   return (
     <section className="book-detail">
       {book.coverUrl && (
@@ -179,6 +222,28 @@ export function BookDetailPage({ isbn13 }: { isbn13: string }) {
           </div>
         )}
       </dl>
+
+      {book.contentWarnings.length > 0 && (
+        <section className="book-warnings" aria-label="Content warnings">
+          <h2>Content warnings</h2>
+          <ul className="book-warnings-list">
+            {book.contentWarnings.map((warning) => (
+              <li key={warning} className="book-warning">
+                {warning}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {isLibrarian && (
+        <ContentWarningManager
+          book={book}
+          busy={busy}
+          onAdd={(label) => void addWarning(label)}
+          onRemove={(label) => void removeWarning(label)}
+        />
+      )}
 
       <ShelfPanel
         book={book}
@@ -232,6 +297,67 @@ export function BookDetailPage({ isbn13 }: { isbn13: string }) {
           )}
         </div>
       )}
+    </section>
+  );
+}
+
+/** Librarian controls for the book's shared content warnings. */
+function ContentWarningManager({
+  book,
+  busy,
+  onAdd,
+  onRemove,
+}: {
+  book: Book;
+  busy: boolean;
+  onAdd: (label: string) => void;
+  onRemove: (label: string) => void;
+}) {
+  const [label, setLabel] = useState("");
+
+  function submit(event: FormEvent): void {
+    event.preventDefault();
+    if (!label.trim()) {
+      return;
+    }
+    onAdd(label);
+    setLabel("");
+  }
+
+  return (
+    <section className="warning-manager" aria-label="Manage content warnings">
+      <h2>Manage content warnings</h2>
+      {book.contentWarnings.length > 0 && (
+        <ul className="warning-manager-list">
+          {book.contentWarnings.map((warning) => (
+            <li key={warning} className="warning-manager-item">
+              <span>{warning}</span>
+              <button
+                type="button"
+                disabled={busy}
+                aria-label={`Remove content warning ${warning}`}
+                onClick={() => onRemove(warning)}
+              >
+                Remove
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <form className="warning-manager-form" onSubmit={submit}>
+        <label>
+          New content warning
+          <input
+            value={label}
+            onChange={(event) => setLabel(event.target.value)}
+            maxLength={50}
+            placeholder="e.g. violence"
+          />
+        </label>
+        <button type="submit" disabled={busy || !label.trim()}>
+          {busy ? "Adding…" : "Add warning"}
+        </button>
+      </form>
     </section>
   );
 }

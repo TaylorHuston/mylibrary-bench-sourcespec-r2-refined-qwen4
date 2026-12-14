@@ -30,6 +30,8 @@ export type ShelfDto = {
   finishedAt: string | null;
   stoppedAt: number | null;
   stoppedReason: string | null;
+  // The reader's own private tags on this shelf entry (Story 06).
+  tags: Array<{ id: number; label: string }>;
 };
 
 type ShelfRow = {
@@ -43,7 +45,7 @@ type ShelfRow = {
   stoppedReason: string | null;
 };
 
-function toDto(row: ShelfRow): ShelfDto {
+function toDto(row: ShelfRow, tags: Array<{ id: number; label: string }> = []): ShelfDto {
   return {
     isbn13: row.isbn13,
     status: ENUM_TO_STATUS[row.status] ?? "want-to-read",
@@ -53,7 +55,17 @@ function toDto(row: ShelfRow): ShelfDto {
     finishedAt: row.finishedAt ? row.finishedAt.toISOString() : null,
     stoppedAt: row.stoppedAt,
     stoppedReason: row.stoppedReason,
+    tags,
   };
+}
+
+/** The reader's private tags for one shelf entry, ordered by label. */
+async function tagsForEntry(shelfEntryId: number): Promise<Array<{ id: number; label: string }>> {
+  const tags = await prisma.shelfTag.findMany({
+    where: { shelfEntryId },
+    orderBy: { label: "asc" },
+  });
+  return tags.map((tag) => ({ id: tag.id, label: tag.label }));
 }
 
 /** Express 5 params can be typed as string | string[]; ISBN path params are always single. */
@@ -102,7 +114,9 @@ shelvesRouter.get("/:isbn13", async (req: Request, res: Response) => {
   const entry = await prisma.shelfEntry.findUnique({
     where: { userId_isbn13: { userId, isbn13: book.isbn13 } },
   });
-  res.json({ shelf: entry ? toDto(entry) : null });
+  res.json({
+    shelf: entry ? toDto(entry, await tagsForEntry(entry.id)) : null,
+  });
 });
 
 // Add to shelf or change status. `dnf` additionally requires where the reader
@@ -173,7 +187,7 @@ shelvesRouter.put("/:isbn13", async (req: Request, res: Response) => {
           finishedAt,
         },
       });
-  res.json({ shelf: toDto(entry) });
+  res.json({ shelf: toDto(entry, await tagsForEntry(entry.id)) });
 });
 
 // Log progress in pages or percent while the book is on the shelf as reading.
@@ -239,7 +253,7 @@ shelvesRouter.put("/:isbn13/progress", async (req: Request, res: Response) => {
     where: { userId_isbn13: { userId, isbn13: book.isbn13 } },
     data: { progressPages, progressPercent },
   });
-  res.json({ shelf: toDto(updated) });
+  res.json({ shelf: toDto(updated, await tagsForEntry(updated.id)) });
 });
 
 // Keep a private note on the shelf entry.
@@ -262,7 +276,7 @@ shelvesRouter.put("/:isbn13/notes", async (req: Request, res: Response) => {
     where: { userId_isbn13: { userId, isbn13: book.isbn13 } },
     data: { notes },
   });
-  res.json({ shelf: toDto(updated) });
+  res.json({ shelf: toDto(updated, await tagsForEntry(updated.id)) });
 });
 
 // Remove the book from the caller's own shelf (erases its entry).

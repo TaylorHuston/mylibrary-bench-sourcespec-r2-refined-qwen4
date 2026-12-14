@@ -12,6 +12,8 @@ export type Book = {
   description: string | null;
   coverUrl: string | null;
   ratings: RatingSummary;
+  // Shared content warnings on the book: free-form librarian-managed labels.
+  contentWarnings: string[];
 };
 
 export type Review = {
@@ -32,6 +34,10 @@ export type CatalogResponse = {
   sort: string;
   dir: string;
   search: string;
+  // Content-warning exclusions applied to this view.
+  exclude: string[];
+  // Every distinct warning label in the catalog, for the exclusion controls.
+  availableWarnings: string[];
 };
 
 export type ShelfStatus = "want-to-read" | "reading" | "finished" | "dnf";
@@ -45,6 +51,8 @@ export type Shelf = {
   finishedAt: string | null;
   stoppedAt: number | null;
   stoppedReason: string | null;
+  // The reader's own private tags on this shelf entry.
+  tags: Array<{ id: number; label: string }>;
 };
 
 export const SHELF_STATUS_LABELS: Record<ShelfStatus, string> = {
@@ -67,6 +75,8 @@ export type LibraryEntry = {
   finishedAt: string | null;
   // The reader's own rating, shown as recorded (even on dnf entries).
   rating: number | null;
+  // The reader's own private tags on this shelf entry.
+  tags: string[];
   updatedAt: string;
 };
 
@@ -75,6 +85,10 @@ export type LibraryResponse = {
   status: ShelfStatus | "all";
   search: string;
   sort: "title" | "updated" | "rating";
+  // The reader's selected tag filters (any-of).
+  tags: string[];
+  // Every distinct tag across the reader's entries, for the filter controls.
+  availableTags: string[];
   total: number;
 };
 
