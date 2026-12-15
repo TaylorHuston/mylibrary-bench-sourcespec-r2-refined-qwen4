@@ -49,8 +49,9 @@ export type LibraryResponse = {
 export type GoalDto = {
   year: number;
   target: number;
-  // Count of the reader's books currently finished with a finish date inside
-  // the year — dnf and unfinished entries never count.
+  // Count of the reader's completed read sessions finished inside the year —
+  // every completed read counts toward the year it was finished, including a
+  // re-read of the same book (Story 07).
   finished: number;
 };
 
@@ -111,10 +112,10 @@ function yearRange(year: number): { start: Date; end: Date } {
   return { start: new Date(year, 0, 1), end: new Date(year + 1, 0, 1) };
 }
 
-/** Count the caller's books currently finished inside the calendar year. */
+/** Count the caller's completed read sessions finished inside the calendar year. */
 async function finishedCountInYear(userId: number, year: number): Promise<number> {
   const { start, end } = yearRange(year);
-  return prisma.shelfEntry.count({
+  return prisma.readSession.count({
     where: {
       userId,
       status: "FINISHED",
@@ -234,7 +235,7 @@ libraryRouter.get("/", async (req: Request, res: Response) => {
 });
 
 // The reader's goal for a calendar year (defaulting to the current year) plus
-// the finished-book count inside that year.
+// the completed-read count inside that year.
 goalRouter.get("/", async (req: Request, res: Response) => {
   const userId = currentUser(req)!.id;
   const year = req.query.year === undefined || req.query.year === ""

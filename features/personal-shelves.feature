@@ -4,7 +4,9 @@ Feature: Personal reading shelves
   So that the shared catalog becomes my personal reading tracker
 
   Rule: Any signed-in user can add a book to their own shelf and set where they are with it
-    Shelf statuses are want-to-read, reading, finished, and did-not-finish (dnf).
+    Shelf statuses are want-to-read, reading, finished, and did-not-finish (dnf). A
+    book's current shelf status reflects its latest read session; earlier reads stay
+    in the reader's private read history rather than becoming separate shelf rows.
 
     Scenario: Adding a book to my shelf and marking it reading
       Given a signed-in reader

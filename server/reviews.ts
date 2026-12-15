@@ -31,8 +31,12 @@ export function isValidQuarterRating(value: unknown): boolean {
 
 /**
  * Public rating summaries for the given ISBNs: average and count over ratings
- * whose author is not currently did-not-finish on the book (approved Story 04
- * decision). Ratings by readers with no shelf entry still count.
+ * whose author has not abandoned the book (approved Story 04 decision),
+ * refined by Story 07. A reader is excluded only when their current shelf
+ * status is did-not-finish AND they have no retained finished read — so a
+ * reader who finished the book and later abandoned a re-read keeps that
+ * earlier completion eligible, while a reader with only did-not-finish reads
+ * stays excluded. Ratings by readers with no shelf entry still count.
  */
 export async function ratingSummariesFor(
   isbn13s: string[],
@@ -60,9 +64,29 @@ export async function ratingSummariesFor(
     users.add(entry.userId);
     dnfByBook.set(entry.isbn13, users);
   }
+  // Story 07 refinement: a did-not-finish reader keeps their rating eligible
+  // when they have a retained finished read for the book — abandoning a re-read
+  // of a book they previously finished must not erase the earlier completion.
+  const retainedFinished = new Set<string>();
+  if (abandoned.length > 0) {
+    const finished = await prisma.readSession.findMany({
+      where: {
+        isbn13: { in: isbn13s },
+        userId: { in: [...new Set(abandoned.map((entry) => entry.userId))] },
+        status: "FINISHED",
+      },
+      select: { isbn13: true, userId: true },
+    });
+    for (const row of finished) {
+      retainedFinished.add(`${row.isbn13}:${row.userId}`);
+    }
+  }
   const sums = new Map<string, { sum: number; count: number }>();
   for (const review of rated) {
-    if (dnfByBook.get(review.isbn13)?.has(review.userId)) {
+    const abandonedWithoutFinished =
+      dnfByBook.get(review.isbn13)?.has(review.userId) &&
+      !retainedFinished.has(`${review.isbn13}:${review.userId}`);
+    if (abandonedWithoutFinished) {
       continue;
     }
     const tally = sums.get(review.isbn13) ?? { sum: 0, count: 0 };

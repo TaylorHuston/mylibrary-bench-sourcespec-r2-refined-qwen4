@@ -150,6 +150,8 @@ Feature: Quarter-star ratings and community reviews
   Rule: A did-not-finish reader's rating does not count in the community picture
     The exclusion follows the reader's current shelf status: abandoning a
     book removes its rating from the public summary, and returning restores it.
+    A reader with a retained finished read keeps the rating eligible even if a
+    later re-read was abandoned (Story 07).
 
     Scenario: Abandoning a rated book removes its rating, and returning restores it
       Given a signed-in reader

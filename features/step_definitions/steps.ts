@@ -1,9 +1,21 @@
 import { Given, Then, When } from "@cucumber/cucumber";
 import { expect } from "@playwright/test";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { PrismaClient } from "@prisma/client";
 import type { MyLibraryWorld } from "../support/world.js";
 
 const READER_EMAIL = "reader1@mylibrary.local";
 const READER_PASSWORD = "password123";
+
+const stepsRootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+
+// Seed a historical read record the running app cannot backdate through its
+// own API (a read finished in an earlier year). Test-fixture access only —
+// every behavioral step still drives the real app boundary.
+const fixturePrisma = new PrismaClient({
+  datasourceUrl: `file:${path.join(stepsRootDir, ".data", "bdd.sqlite")}`,
+});
 
 async function signIn(world: MyLibraryWorld, email: string, password: string) {
   await world.page.goto(`${world.appUrl}/login`);
@@ -580,6 +592,11 @@ When(
     if (selectValue === "dnf") {
       await expect(this.page.locator(".dnf-capture")).toBeVisible();
       return;
+    }
+    if (selectValue === "finished") {
+      // Finishing opens a completion-date capture; leave it blank for today.
+      await expect(this.page.locator(".finished-capture")).toBeVisible();
+      await this.page.getByRole("button", { name: "Mark as finished" }).click();
     }
     const text = SHELF_STATUS_TEXT[status] ?? status;
     await expect(this.page.locator(".shelf-status-value")).toHaveText(text);
@@ -1480,3 +1497,207 @@ When("I remember the exclusion catalog address", async function (this: MyLibrary
   this.catalogUrl = this.page.url();
   expect(this.catalogUrl).toContain("exclude=");
 });
+
+// --- Story 07: re-reads & personal read history ----------------------------
+
+When(
+  "I start a re-read of the book as {string}",
+  async function (this: MyLibraryWorld, status: string) {
+    // Reload so any read history recorded server-side is picked up before the
+    // re-read outcome is chosen.
+    await this.page.reload();
+    await expect(this.page.locator(".shelf-status")).toBeVisible();
+    const value = status === "did not finish" ? "dnf" : status;
+    await this.page.locator(".re-read-form").getByLabel("This re-read is").selectOption(value);
+    if (value === "dnf") {
+      await expect(this.page.locator(".re-read-dnf")).toBeVisible();
+      return;
+    }
+    await this.page.getByRole("button", { name: "Start the re-read" }).click();
+    const text = SHELF_STATUS_TEXT[status] ?? status;
+    await expect(this.page.locator(".shelf-status-value")).toHaveText(text);
+    // Let the read-history reload settle so the next step acts on a stable
+    // list (the same in-flight-fetch race the rating steps guard against).
+    await this.page.waitForLoadState("networkidle");
+  },
+);
+
+Then(
+  "I see a re-read did-not-finish capture form",
+  async function (this: MyLibraryWorld) {
+    await expect(this.page.locator(".re-read-dnf")).toBeVisible();
+  },
+);
+
+When(
+  "I enter my re-read stopping point {string}",
+  async function (this: MyLibraryWorld, point: string) {
+    await this.page.locator(".re-read-form").getByLabel("Stopped at (page)").fill(point);
+  },
+);
+
+When(
+  "I enter my re-read reason {string}",
+  async function (this: MyLibraryWorld, reason: string) {
+    await this.page.locator(".re-read-form").getByLabel("Quick reason").fill(reason);
+  },
+);
+
+When("I submit an empty re-read did-not-finish answer", async function (this: MyLibraryWorld) {
+  await this.page.getByRole("button", { name: "Start the re-read" }).click();
+});
+
+Then(
+  "my re-read did-not-finish draft is preserved with stopping point {string}",
+  async function (this: MyLibraryWorld, point: string) {
+    await expect(this.page.locator(".re-read-dnf")).toBeVisible();
+    await expect(
+      this.page.locator(".re-read-form").getByLabel("Stopped at (page)"),
+    ).toHaveValue(point);
+  },
+);
+
+When("I save the re-read did-not-finish outcome", async function (this: MyLibraryWorld) {
+  await this.page.getByRole("button", { name: "Start the re-read" }).click();
+  await expect(this.page.locator(".shelf-dnf")).toBeVisible();
+});
+
+const readHistoryCount = async function (this: MyLibraryWorld, count: string) {
+  await expect(this.page.locator(".read-history-item")).toHaveCount(Number(count));
+};
+Then("I see my read history with {string} reads", readHistoryCount);
+Then("I see my read history with {string} read", readHistoryCount);
+
+Then(
+  "I see {string} finished reads in my history",
+  async function (this: MyLibraryWorld, count: string) {
+    await expect(
+      this.page.locator(".read-history-item").filter({ hasText: "Finished" }),
+    ).toHaveCount(Number(count));
+  },
+);
+
+Then("I see a finished read in my history", async function (this: MyLibraryWorld) {
+  await expect(
+    this.page.locator(".read-history-item").filter({ hasText: "Finished" }).first(),
+  ).toBeVisible();
+});
+
+const removeReadFromHistory = async function (this: MyLibraryWorld, which: "newest" | "earlier") {
+  // Wait for the history list to settle before snapshotting its size.
+  await expect(this.page.locator(".read-history-list")).toBeVisible();
+  const before = await this.page.locator(".read-history-item").count();
+  const item =
+    which === "newest"
+      ? this.page.locator(".read-history-item").first()
+      : this.page.locator(".read-history-item").last();
+  await item.getByRole("button", { name: "Remove this read" }).click();
+  const confirm = item.getByRole("button", { name: "Confirm removal" });
+  await expect(confirm).toBeVisible();
+  await confirm.click();
+  await expect(this.page.locator(".read-history-item")).toHaveCount(before - 1);
+};
+
+When("I remove the newest read from my history", async function (this: MyLibraryWorld) {
+  await removeReadFromHistory.call(this, "newest");
+});
+
+When("I remove the earlier read from my history", async function (this: MyLibraryWorld) {
+  await removeReadFromHistory.call(this, "earlier");
+});
+
+Then("I do not see a read history", async function (this: MyLibraryWorld) {
+  await expect(this.page.locator(".read-history")).toHaveCount(0);
+});
+
+Then("I see no reads in my history", async function (this: MyLibraryWorld) {
+  await expect(this.page.locator(".read-history-empty")).toBeVisible();
+});
+
+const goalCountsReads = async function (this: MyLibraryWorld, year: string, count: string) {
+  const body = await this.page.evaluate(async (targetYear) => {
+    const res = await fetch(`/api/goal?year=${targetYear}`);
+    return (await res.json()) as { finished?: number };
+  }, goalYearText(year));
+  expect(body.finished).toBe(Number(count));
+};
+Then("the goal for {string} counts {string} finished read", goalCountsReads);
+Then("the goal for {string} counts {string} finished reads", goalCountsReads);
+
+When(
+  "I have a finished read of the book in {string}",
+  async function (this: MyLibraryWorld, year: string) {
+    const isbn13 = this.page.url().split("/books/")[1];
+    const finishedAt = new Date(Number(year), 5, 15);
+    const entry = await fixturePrisma.shelfEntry.findFirst({ where: { isbn13 } });
+    if (!entry) {
+      throw new Error("The book must be on the shelf before an earlier read is recorded.");
+    }
+    await fixturePrisma.readSession.create({
+      data: { userId: entry.userId, isbn13, status: "FINISHED", finishedAt },
+    });
+    await fixturePrisma.shelfEntry.update({
+      where: { userId_isbn13: { userId: entry.userId, isbn13 } },
+      data: { status: "FINISHED", finishedAt },
+    });
+  },
+);
+
+// --- Story 07 UAT: completion dates & DNF rating eligibility ---------------
+
+When(
+  "I finish the book on {string}",
+  async function (this: MyLibraryWorld, date: string) {
+    await this.page
+      .locator(".shelf-status-field")
+      .getByLabel("Shelf status")
+      .selectOption("finished");
+    await expect(this.page.locator(".finished-capture")).toBeVisible();
+    await this.page.locator(".finished-capture").getByLabel("Completion date").fill(date);
+    await this.page.getByRole("button", { name: "Mark as finished" }).click();
+    await expect(this.page.locator(".shelf-status-value")).toHaveText("Finished");
+  },
+);
+
+When(
+  "I start a finished re-read on {string}",
+  async function (this: MyLibraryWorld, date: string) {
+    await this.page.reload();
+    await expect(this.page.locator(".shelf-status")).toBeVisible();
+    await this.page
+      .locator(".re-read-form")
+      .getByLabel("This re-read is")
+      .selectOption("finished");
+    await this.page.locator(".re-read-form").getByLabel("Completion date").fill(date);
+    await this.page.getByRole("button", { name: "Start the re-read" }).click();
+    await expect(this.page.locator(".shelf-status-value")).toHaveText("Finished");
+    await this.page.waitForLoadState("networkidle");
+  },
+);
+
+Then(
+  "I see my read history with a finished read on {string}",
+  async function (this: MyLibraryWorld, date: string) {
+    const [year, month, day] = date.split("-").map(Number);
+    const expected = new Date(year, month - 1, day).toLocaleDateString();
+    await expect(
+      this.page
+        .locator(".read-history-item")
+        .filter({ hasText: `Finished on ${expected}` })
+        .first(),
+    ).toBeVisible();
+  },
+);
+
+Then(
+  "I see my read history with a finished read dated today",
+  async function (this: MyLibraryWorld) {
+    const expected = new Date().toLocaleDateString();
+    await expect(
+      this.page
+        .locator(".read-history-item")
+        .filter({ hasText: `Finished on ${expected}` })
+        .first(),
+    ).toBeVisible();
+  },
+);

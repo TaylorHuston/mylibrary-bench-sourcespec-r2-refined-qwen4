@@ -305,9 +305,9 @@ Feature: Personal library and annual reading goal
     Each calendar year has its own goal, defaulting to the current calendar year. The
     target must be a whole number of books of at least 1; an attempt outside those
     bounds is refused and leaves the reader's previous goal for that year unchanged.
-    Only books currently on the shelf as finished with a finish date inside the year
-    count; did-not-finish and unfinished books never count. A goal is private to its
-    reader.
+    Every completed read counts toward the year it was finished, so a re-read of a
+    book counts again in the year the re-read was finished. did-not-finish and
+    unfinished reads never count. A goal is private to its reader.
 
     Scenario: Setting a goal shows progress toward the target
       Given a signed-in reader

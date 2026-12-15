@@ -1,8 +1,9 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { fetchJson } from "./api.js";
 import {
   SHELF_STATUS_LABELS,
   type Book,
+  type ReadSession,
   type Shelf,
   type ShelfStatus,
 } from "./book-types.js";
@@ -13,15 +14,38 @@ type ShelfPanelProps = {
   onShelfChange: (shelf: Shelf | null) => void;
 };
 
+/** One line of the reader's private read history (Story 07). */
+function sessionOutcome(session: ReadSession): string {
+  if (session.status === "finished") {
+    return session.finishedAt
+      ? `Finished on ${new Date(session.finishedAt).toLocaleDateString()}`
+      : "Finished";
+  }
+  if (session.status === "dnf") {
+    const pages = session.stoppedAt === 1 ? " page" : " pages";
+    return `Stopped at ${session.stoppedAt}${pages}${
+      session.stoppedReason ? ` — ${session.stoppedReason}` : ""
+    }`;
+  }
+  if (session.status === "reading") {
+    return "In progress";
+  }
+  return "On your shelf";
+}
+
 /**
  * Personal shelf controls at /books/:isbn13: add/set status, log progress,
- * keep private notes, and remove (with confirmation). Shelf data is private
- * to the signed-in user; the server scopes everything to their session.
+ * keep private notes, remove (with confirmation), and — Story 07 — the
+ * reader's private read history with re-reads and per-read removal. Shelf
+ * data is private to the signed-in user; the server scopes everything to
+ * their session.
  */
 export function ShelfPanel({ book, shelf, onShelfChange }: ShelfPanelProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [capturingDnf, setCapturingDnf] = useState(false);
+  const [capturingFinished, setCapturingFinished] = useState(false);
+  const [finishedDate, setFinishedDate] = useState("");
   const [confirmingRemove, setConfirmingRemove] = useState(false);
   const [stoppedAt, setStoppedAt] = useState("");
   const [stoppedReason, setStoppedReason] = useState("");
@@ -29,11 +53,38 @@ export function ShelfPanel({ book, shelf, onShelfChange }: ShelfPanelProps) {
   const [progressUnit, setProgressUnit] = useState<"pages" | "percent">("pages");
   const [notes, setNotes] = useState("");
   const [tagDraft, setTagDraft] = useState("");
+  // Story 07 — private read history and re-read controls.
+  const [sessions, setSessions] = useState<ReadSession[]>([]);
+  const [reReadStatus, setReReadStatus] = useState<"reading" | "finished" | "dnf">("reading");
+  const [reReadStoppedAt, setReReadStoppedAt] = useState("");
+  const [reReadReason, setReReadReason] = useState("");
+  const [reReadFinishedDate, setReReadFinishedDate] = useState("");
+  const [confirmingSession, setConfirmingSession] = useState<number | null>(null);
 
   // Keep the note draft in step with the stored note as the shelf loads/changes.
   useEffect(() => {
     setNotes(shelf?.notes ?? "");
   }, [shelf]);
+
+  const loadSessions = useCallback(async () => {
+    const { status: httpStatus, body } = await fetchJson<{ sessions?: ReadSession[] }>(
+      `/api/shelves/${book.isbn13}/sessions`,
+    );
+    if (httpStatus === 200 && body?.sessions) {
+      setSessions(body.sessions);
+    }
+  }, [book.isbn13]);
+
+  // Read history follows the shelf: reload it whenever the shelf state
+  // changes (status edits, re-reads, and session removals all mirror).
+  useEffect(() => {
+    if (shelf) {
+      void loadSessions();
+    } else {
+      setSessions([]);
+      setConfirmingSession(null);
+    }
+  }, [shelf, loadSessions]);
 
   async function applyStatus(status: ShelfStatus): Promise<boolean> {
     setBusy(true);
@@ -74,6 +125,30 @@ export function ShelfPanel({ book, shelf, onShelfChange }: ShelfPanelProps) {
     setError(body?.error ?? "Could not record the did-not-finish outcome. Please try again.");
   }
 
+  // Story 07 — confirm a finished read with the completion date the reader
+  // chose. A blank date means today; the server records it on the current read.
+  async function submitFinished(event: FormEvent): Promise<void> {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    const { status: httpStatus, body } = await fetchJson<{ shelf?: Shelf; error?: string }>(
+      `/api/shelves/${book.isbn13}`,
+      {
+        method: "PUT",
+        body: JSON.stringify({ status: "finished", finishedAt: finishedDate }),
+      },
+    );
+    setBusy(false);
+    if (httpStatus === 200 && body?.shelf) {
+      onShelfChange(body.shelf);
+      setCapturingFinished(false);
+      setFinishedDate("");
+      return;
+    }
+    // Validation failure: keep the capture open so the date is not lost.
+    setError(body?.error ?? "Could not record the finished read. Please try again.");
+  }
+
   async function changeStatus(status: ShelfStatus): Promise<void> {
     if (busy) {
       return;
@@ -81,6 +156,13 @@ export function ShelfPanel({ book, shelf, onShelfChange }: ShelfPanelProps) {
     if (status === "dnf") {
       // Abandoning asks where they stopped and a quick reason why first.
       setCapturingDnf(true);
+      setError(null);
+      return;
+    }
+    if (status === "finished") {
+      // Finishing asks when the reader finished it first; blank means today.
+      setCapturingFinished(true);
+      setFinishedDate("");
       setError(null);
       return;
     }
@@ -192,6 +274,60 @@ export function ShelfPanel({ book, shelf, onShelfChange }: ShelfPanelProps) {
     setError(body?.error ?? "Could not remove the book from your shelf. Please try again.");
   }
 
+  // Story 07 — start a re-read: append a new session without touching earlier
+  // reads. DNF re-reads still ask where the reader stopped and why.
+  async function submitReRead(event: FormEvent): Promise<void> {
+    event.preventDefault();
+    if (busy) {
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    const payload =
+      reReadStatus === "dnf"
+        ? { status: "dnf", stoppedAt: reReadStoppedAt, stoppedReason: reReadReason }
+        : reReadStatus === "finished"
+          ? { status: "finished", finishedAt: reReadFinishedDate }
+          : { status: "reading" };
+    const { status: httpStatus, body } = await fetchJson<{ shelf?: Shelf; error?: string }>(
+      `/api/shelves/${book.isbn13}/re-reads`,
+      { method: "POST", body: JSON.stringify(payload) },
+    );
+    setBusy(false);
+    if (httpStatus === 201 && body?.shelf) {
+      onShelfChange(body.shelf);
+      // The draft stays put on failure so nothing typed is lost.
+      setReReadStoppedAt("");
+      setReReadReason("");
+      setReReadFinishedDate("");
+      return;
+    }
+    setError(body?.error ?? "Could not start the re-read. Please try again.");
+  }
+
+  // Story 07 — remove one read from the private history (with confirmation).
+  async function removeSession(sessionId: number): Promise<void> {
+    if (busy) {
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    const { status: httpStatus, body } = await fetchJson<{ shelf?: Shelf | null; error?: string }>(
+      `/api/shelves/${book.isbn13}/sessions/${sessionId}`,
+      { method: "DELETE" },
+    );
+    setBusy(false);
+    setConfirmingSession(null);
+    if (httpStatus === 200) {
+      if (body?.shelf) {
+        onShelfChange(body.shelf);
+      }
+      await loadSessions();
+      return;
+    }
+    setError(body?.error ?? "Could not remove that read. Please try again.");
+  }
+
   if (!shelf) {
     return (
       <section className="shelf-panel" aria-label="My shelf">
@@ -218,6 +354,10 @@ export function ShelfPanel({ book, shelf, onShelfChange }: ShelfPanelProps) {
           ? `${shelf.progressPercent}%`
           : null;
 
+  // Story 07 covers re-reading finished books; the re-read control appears
+  // once the reader has a finished read in history.
+  const canReread = sessions.some((session) => session.status === "finished");
+
   return (
     <section className="shelf-panel" aria-label="My shelf">
       <h2>My shelf</h2>
@@ -242,7 +382,7 @@ export function ShelfPanel({ book, shelf, onShelfChange }: ShelfPanelProps) {
         Shelf status
         <select
           value={shelf.status}
-          disabled={busy || capturingDnf}
+          disabled={busy || capturingDnf || capturingFinished}
           onChange={(event) => void changeStatus(event.target.value as ShelfStatus)}
         >
           {(Object.keys(SHELF_STATUS_LABELS) as ShelfStatus[]).map((status) => (
@@ -280,6 +420,36 @@ export function ShelfPanel({ book, shelf, onShelfChange }: ShelfPanelProps) {
               disabled={busy}
               onClick={() => {
                 setCapturingDnf(false);
+                setError(null);
+              }}
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+
+      {capturingFinished && (
+        <form className="finished-capture" onSubmit={(event) => void submitFinished(event)}>
+          <p>When did you finish this book?</p>
+          <label>
+            Completion date
+            <input
+              type="date"
+              value={finishedDate}
+              onChange={(event) => setFinishedDate(event.target.value)}
+            />
+          </label>
+          <p className="field-hint">Leave blank to use today's date.</p>
+          <div className="finished-capture-actions">
+            <button type="submit" disabled={busy}>
+              {busy ? "Saving…" : "Mark as finished"}
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setCapturingFinished(false);
                 setError(null);
               }}
             >
@@ -362,6 +532,106 @@ export function ShelfPanel({ book, shelf, onShelfChange }: ShelfPanelProps) {
           </button>
         </form>
       </section>
+
+      <section className="read-history" aria-label="My read history">
+        <h3>My read history</h3>
+        {sessions.length === 0 ? (
+          <p className="read-history-empty">No reads recorded yet.</p>
+        ) : (
+          <ol className="read-history-list">
+            {sessions.map((session) => (
+              <li key={session.id} className="read-history-item">
+                <span className="read-history-outcome">{sessionOutcome(session)}</span>
+                {confirmingSession === session.id ? (
+                  <div className="read-remove-confirm" role="alert">
+                    <p>Remove this read from your history? This cannot be undone.</p>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void removeSession(session.id)}
+                    >
+                      Confirm removal
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setConfirmingSession(null)}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    aria-label="Remove this read"
+                    onClick={() => setConfirmingSession(session.id)}
+                  >
+                    Remove this read
+                  </button>
+                )}
+              </li>
+            ))}
+          </ol>
+        )}
+      </section>
+
+      {canReread && (
+        <section className="re-read" aria-label="Start a re-read">
+          <h3>Start a re-read</h3>
+          <form className="re-read-form" onSubmit={(event) => void submitReRead(event)}>
+            <label>
+              This re-read is
+              <select
+                value={reReadStatus}
+                disabled={busy}
+                onChange={(event) =>
+                  setReReadStatus(event.target.value as "reading" | "finished" | "dnf")
+                }
+              >
+                <option value="reading">Reading</option>
+                <option value="finished">Finished</option>
+                <option value="dnf">Did not finish</option>
+              </select>
+            </label>
+            {reReadStatus === "dnf" && (
+              <div className="re-read-dnf">
+                <label>
+                  Stopped at (page)
+                  <input
+                    value={reReadStoppedAt}
+                    onChange={(event) => setReReadStoppedAt(event.target.value)}
+                    inputMode="numeric"
+                  />
+                </label>
+                <label>
+                  Quick reason
+                  <textarea
+                    value={reReadReason}
+                    onChange={(event) => setReReadReason(event.target.value)}
+                  />
+                </label>
+              </div>
+            )}
+            {reReadStatus === "finished" && (
+              <div className="re-read-finished">
+                <label>
+                  Completion date
+                  <input
+                    type="date"
+                    value={reReadFinishedDate}
+                    onChange={(event) => setReReadFinishedDate(event.target.value)}
+                  />
+                </label>
+                <p className="field-hint">Leave blank to use today's date.</p>
+              </div>
+            )}
+            <button type="submit" disabled={busy}>
+              {busy ? "Starting…" : "Start the re-read"}
+            </button>
+          </form>
+        </section>
+      )}
 
       {!confirmingRemove ? (
         <button type="button" disabled={busy} onClick={() => setConfirmingRemove(true)}>

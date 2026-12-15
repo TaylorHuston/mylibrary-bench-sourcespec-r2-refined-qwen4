@@ -141,6 +141,23 @@ async function shelf(
   });
 }
 
+/** Seed one read session directly (the goal counts sessions, Story 07). */
+async function readSession(
+  email: string,
+  isbn13: string,
+  data: {
+    status: "WANT_TO_READ" | "READING" | "FINISHED" | "DNF";
+    finishedAt?: Date;
+    stoppedAt?: number;
+    stoppedReason?: string;
+  },
+): Promise<void> {
+  const user = await dbModule.prisma.user.findUniqueOrThrow({ where: { email } });
+  await dbModule.prisma.readSession.create({
+    data: { userId: user.id, isbn13, ...data },
+  });
+}
+
 async function rate(email: string, isbn13: string, rating: number): Promise<void> {
   const user = await dbModule.prisma.user.findUniqueOrThrow({ where: { email } });
   await dbModule.prisma.review.upsert({
@@ -310,33 +327,44 @@ describe("annual reading goal", () => {
     }
   });
 
-  it("counts only finished books inside the year and drops them on dnf or removal", async () => {
+  it("counts completed read sessions inside the year and drops them on dnf or removal", async () => {
     const c1 = await cookieFor(R1);
     const app = appModule.createApp();
     const year = new Date().getFullYear();
     await request(app).put("/api/goal").set("Cookie", c1).send({ year, target: 20 });
 
-    // A book finished in a different year never counts for this year.
-    await shelf(R1, ALPHA, { status: "FINISHED", finishedAt: new Date(year - 1, 5, 1) });
+    // A read finished in a different year never counts for this year.
+    await readSession(R1, ALPHA, { status: "FINISHED", finishedAt: new Date(year - 1, 5, 1) });
     await shelf(R1, ZEBRA, { status: "READING" });
     let goal = (await request(app).get(`/api/goal?year=${year}`).set("Cookie", c1)).body as GoalBody;
     expect(goal.finished).toBe(0);
 
-    await shelf(R1, ODYSSEY, { status: "FINISHED", finishedAt: new Date(year, 2, 15) });
+    await readSession(R1, ODYSSEY, { status: "FINISHED", finishedAt: new Date(year, 2, 15) });
     goal = (await request(app).get(`/api/goal?year=${year}`).set("Cookie", c1)).body as GoalBody;
     expect(goal.finished).toBe(1);
 
-    // Moving the finished book to dnf decrements the count immediately.
-    await shelf(R1, ODYSSEY, { status: "DNF", stoppedAt: 100, stoppedReason: "Stopped." });
+    // A re-read of the same book finished in the same year counts again.
+    await readSession(R1, ODYSSEY, { status: "FINISHED", finishedAt: new Date(year, 8, 1) });
     goal = (await request(app).get(`/api/goal?year=${year}`).set("Cookie", c1)).body as GoalBody;
-    expect(goal.finished).toBe(0);
+    expect(goal.finished).toBe(2);
 
-    // Removing the entry also keeps the count correct.
-    await shelf(R1, ODYSSEY, { status: "FINISHED", finishedAt: new Date(year, 2, 15) });
+    // Abandoning the current read (dnf) drops that read from the count.
     const user = await dbModule.prisma.user.findUniqueOrThrow({ where: { email: R1 } });
-    await dbModule.prisma.shelfEntry.delete({
-      where: { userId_isbn13: { userId: user.id, isbn13: ODYSSEY } },
+    const latest = await dbModule.prisma.readSession.findFirstOrThrow({
+      where: { userId: user.id, isbn13: ODYSSEY },
+      orderBy: { id: "desc" },
     });
+    await dbModule.prisma.readSession.update({
+      where: { id: latest.id },
+      data: { status: "DNF", stoppedAt: 100, stoppedReason: "Stopped.", finishedAt: null },
+    });
+    goal = (await request(app).get(`/api/goal?year=${year}`).set("Cookie", c1)).body as GoalBody;
+    expect(goal.finished).toBe(1);
+
+    // Removing the book from the shelf erases its reads and keeps the count correct.
+    await shelf(R1, ODYSSEY, { status: "FINISHED" });
+    const removed = await request(app).delete(`/api/shelves/${ODYSSEY}`).set("Cookie", c1);
+    expect(removed.status).toBe(200);
     goal = (await request(app).get(`/api/goal?year=${year}`).set("Cookie", c1)).body as GoalBody;
     expect(goal.finished).toBe(0);
   });

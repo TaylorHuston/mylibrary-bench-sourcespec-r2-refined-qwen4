@@ -42,6 +42,16 @@ export type CatalogResponse = {
 
 export type ShelfStatus = "want-to-read" | "reading" | "finished" | "dnf";
 
+// One read of a book by the signed-in reader (Story 07). Re-reads append a
+// session; finished sessions are what the annual goal counts.
+export type ReadSession = {
+  id: number;
+  status: ShelfStatus;
+  finishedAt: string | null;
+  stoppedAt: number | null;
+  stoppedReason: string | null;
+};
+
 export type Shelf = {
   isbn13: string;
   status: ShelfStatus;

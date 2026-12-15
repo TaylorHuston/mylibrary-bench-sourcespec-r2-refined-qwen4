@@ -27,6 +27,7 @@ model User {
   passwordHash String
   sessions     Session[]
   shelfEntries ShelfEntry[]
+  readSessions ReadSession[]
   reviews      Review[]
   goals        ReadingGoal[]
   createdAt    DateTime  @default(now())
@@ -52,6 +53,7 @@ model Book {
   createdAt   DateTime    @default(now())
   updatedAt   DateTime    @updatedAt
   shelfEntries ShelfEntry[]
+  readSessions ReadSession[]
   reviews      Review[]
   contentWarnings ContentWarning[]
 }
@@ -74,6 +76,27 @@ model ShelfEntry {
   tags            ShelfTag[]
 
   @@unique([userId, isbn13])
+}
+
+// One reading of a book by a reader. Re-reads append a new session instead of
+// overwriting an earlier finish, so a reader's full read history survives. The
+// shelf entry mirrors the latest (current) session; finished sessions are what
+// the annual reading goal counts, each toward the year it was finished.
+// Sessions are erased with the shelf entry when a book is removed from a shelf.
+model ReadSession {
+  id            Int         @id @default(autoincrement())
+  userId        Int
+  user          User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  isbn13        String
+  book          Book        @relation(fields: [isbn13], references: [isbn13], onDelete: Restrict)
+  status        ShelfStatus
+  finishedAt    DateTime?
+  stoppedAt     Int?
+  stoppedReason String?
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  @@index([userId, isbn13])
 }
 
 // A reader's private tag on their own shelf entry. Tags die with the shelf
