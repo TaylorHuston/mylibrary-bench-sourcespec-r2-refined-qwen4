@@ -34,6 +34,11 @@ export function ReviewPanel({ book, reloadKey }: ReviewPanelProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  // Story 08: flagging another reader's review.
+  const [flaggingId, setFlaggingId] = useState<number | null>(null);
+  const [flagReason, setFlagReason] = useState("");
+  const [flagError, setFlagError] = useState<string | null>(null);
+  const [flaggedIds, setFlaggedIds] = useState<number[]>([]);
 
   const mine = reviews.find((review) => review.isMine) ?? null;
 
@@ -49,6 +54,9 @@ export function ReviewPanel({ book, reloadKey }: ReviewPanelProps) {
       const own = list.find((review) => review.isMine) ?? null;
       setRating(own?.rating === null || own?.rating === undefined ? "" : String(own?.rating ?? ""));
       setText(own?.text ?? "");
+      setFlaggingId(null);
+      setFlagReason("");
+      setFlagError(null);
     });
     return () => {
       alive = false;
@@ -107,6 +115,27 @@ export function ReviewPanel({ book, reloadKey }: ReviewPanelProps) {
     setError(body?.error ?? "Could not delete your rating and review. Please try again.");
   }
 
+  /** Submit a flag on another reader's review with the required reason. */
+  async function submitFlag(reviewId: number): Promise<void> {
+    if (busy) {
+      return;
+    }
+    setBusy(true);
+    setFlagError(null);
+    const { status, body } = await fetchJson<{ error?: string }>(
+      `/api/reviews/${book.isbn13}/${reviewId}/flag`,
+      { method: "POST", body: JSON.stringify({ reason: flagReason }) },
+    );
+    setBusy(false);
+    if (status === 201) {
+      setFlaggedIds((ids) => [...ids, reviewId]);
+      setFlaggingId(null);
+      setFlagReason("");
+      return;
+    }
+    setFlagError(body?.error ?? "Could not submit the flag. Please try again.");
+  }
+
   return (
     <section className="review-panel" aria-label="Ratings and reviews">
       <h2>Ratings &amp; reviews</h2>
@@ -121,7 +150,14 @@ export function ReviewPanel({ book, reloadKey }: ReviewPanelProps) {
         </p>
       )}
 
-      <form className="review-form" onSubmit={(event) => void save(event)}>
+      {mine?.hidden ? (
+        // Story 08: the author sees a clear notice; the hidden review cannot
+        // be edited, deleted, or reposted to bypass moderation.
+        <p className="hidden-review-notice" role="status">
+          Your review was hidden by moderation. Reason: {mine.hiddenReason}
+        </p>
+      ) : (
+        <form className="review-form" onSubmit={(event) => void save(event)}>
         <label>
           Your rating
           <select value={rating} onChange={(event) => setRating(event.target.value)}>
@@ -141,8 +177,9 @@ export function ReviewPanel({ book, reloadKey }: ReviewPanelProps) {
           {busy ? "Saving…" : mine ? "Update my rating and review" : "Save my rating and review"}
         </button>
       </form>
+      )}
 
-      {mine && (
+      {mine && !mine.hidden && (
         !confirmingDelete ? (
           <button
             type="button"
@@ -179,6 +216,58 @@ export function ReviewPanel({ book, reloadKey }: ReviewPanelProps) {
                 )}
               </p>
               {review.text && <p className="review-text">{review.text}</p>}
+              {!review.isMine &&
+                (flaggedIds.includes(review.id) ? (
+                  <p className="flag-submitted">Flagged for librarian review.</p>
+                ) : flaggingId === review.id ? (
+                  <form
+                    className="flag-form"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      void submitFlag(review.id);
+                    }}
+                  >
+                    <label>
+                      Reason
+                      <textarea
+                        value={flagReason}
+                        onChange={(event) => setFlagReason(event.target.value)}
+                      />
+                    </label>
+                    <button type="submit" disabled={busy}>
+                      Submit flag
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        setFlaggingId(null);
+                        setFlagReason("");
+                        setFlagError(null);
+                      }}
+                    >
+                      Cancel
+                    </button>
+                    {flagError && (
+                      <p className="form-error" role="alert">
+                        {flagError}
+                      </p>
+                    )}
+                  </form>
+                ) : (
+                  <button
+                    type="button"
+                    className="flag-review"
+                    disabled={busy}
+                    onClick={() => {
+                      setFlaggingId(review.id);
+                      setFlagReason("");
+                      setFlagError(null);
+                    }}
+                  >
+                    Flag review
+                  </button>
+                ))}
             </li>
           ))}
         </ul>

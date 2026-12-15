@@ -1,4 +1,4 @@
-import { Given, Then, When } from "@cucumber/cucumber";
+import { After, Given, Then, When } from "@cucumber/cucumber";
 import { expect } from "@playwright/test";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,6 +15,14 @@ const stepsRootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 
 // every behavioral step still drives the real app boundary.
 const fixturePrisma = new PrismaClient({
   datasourceUrl: `file:${path.join(stepsRootDir, ".data", "bdd.sqlite")}`,
+});
+
+// The moderation queue is global across the shared disposable database, so
+// clear flag state between scenarios: each scenario's queue assertions stay
+// independent of earlier scenarios (Book-level state is already unique per
+// scenario via its scratch ISBN).
+After(async function () {
+  await fixturePrisma.reviewFlag.deleteMany();
 });
 
 async function signIn(world: MyLibraryWorld, email: string, password: string) {
@@ -1699,5 +1707,242 @@ Then(
         .filter({ hasText: `Finished on ${expected}` })
         .first(),
     ).toBeVisible();
+  },
+);
+
+// --- Story 08: review flagging & librarian moderation ----------------------
+
+When(
+  "I flag the community review {string} with the reason {string}",
+  async function (this: MyLibraryWorld, reviewText: string, reason: string) {
+    const item = this.page.locator(".community-review").filter({ hasText: reviewText });
+    await item.getByRole("button", { name: "Flag review" }).click();
+    await item.locator(".flag-form").getByLabel("Reason").fill(reason);
+    await item.getByRole("button", { name: "Submit flag" }).click();
+    await expect(item.locator(".flag-submitted")).toBeVisible();
+  },
+);
+
+Then("I see a flag submitted confirmation", async function (this: MyLibraryWorld) {
+  await expect(this.page.locator(".flag-submitted")).toBeVisible();
+});
+
+When("I attempt directly to flag my own review", async function (this: MyLibraryWorld) {
+  const isbn13 = this.page.url().split("/books/")[1];
+  this.apiStatus = await this.page.evaluate(async (isbn) => {
+    const list = (await (await fetch(`/api/reviews/${isbn}`)).json()) as {
+      reviews: Array<{ id: number; isMine: boolean }>;
+    };
+    const own = list.reviews.find((review) => review.isMine);
+    if (!own) {
+      return 0;
+    }
+    const res = await fetch(`/api/reviews/${isbn}/${own.id}/flag`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reason: "Self-reported for testing." }),
+    });
+    return res.status;
+  }, isbn13);
+});
+
+Then("the self-flag attempt is refused", async function (this: MyLibraryWorld) {
+  expect(this.apiStatus).toBe(403);
+});
+
+When("I attempt directly to flag the same review again", async function (this: MyLibraryWorld) {
+  const isbn13 = this.page.url().split("/books/")[1];
+  this.apiStatus = await this.page.evaluate(async (isbn) => {
+    const list = (await (await fetch(`/api/reviews/${isbn}`)).json()) as {
+      reviews: Array<{ id: number; isMine: boolean }>;
+    };
+    const foreign = list.reviews.find((review) => !review.isMine);
+    if (!foreign) {
+      return 0;
+    }
+    const res = await fetch(`/api/reviews/${isbn}/${foreign.id}/flag`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reason: "A second, different reason." }),
+    });
+    return res.status;
+  }, isbn13);
+});
+
+Then("the duplicate flag attempt is refused", async function (this: MyLibraryWorld) {
+  expect(this.apiStatus).toBe(409);
+});
+
+When(
+  "I attempt directly to flag the review with a blank reason",
+  async function (this: MyLibraryWorld) {
+    const isbn13 = this.page.url().split("/books/")[1];
+    this.apiStatus = await this.page.evaluate(async (isbn) => {
+      const list = (await (await fetch(`/api/reviews/${isbn}`)).json()) as {
+        reviews: Array<{ id: number; isMine: boolean }>;
+      };
+      const foreign = list.reviews.find((review) => !review.isMine);
+      if (!foreign) {
+        return 0;
+      }
+      const res = await fetch(`/api/reviews/${isbn}/${foreign.id}/flag`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason: "   " }),
+      });
+      return res.status;
+    }, isbn13);
+  },
+);
+
+Then("the blank flag attempt is refused", async function (this: MyLibraryWorld) {
+  expect(this.apiStatus).toBe(400);
+});
+
+Then(
+  "I see an open flag for the community review {string}",
+  async function (this: MyLibraryWorld, reviewText: string) {
+    await expect(
+      this.page.locator(".moderation-flag").filter({ hasText: reviewText }).first(),
+    ).toBeVisible();
+  },
+);
+
+Then(
+  "I see the flag reason {string}",
+  async function (this: MyLibraryWorld, reason: string) {
+    await expect(this.page.locator(".flag-reason").filter({ hasText: reason }).first()).toBeVisible();
+  },
+);
+
+When("a moderation request is made as a reader", async function (this: MyLibraryWorld) {
+  this.apiStatus = await this.page.evaluate(async () => {
+    const res = await fetch("/api/moderation");
+    return res.status;
+  });
+});
+
+Then(
+  "the moderation attempt is refused as not authorized",
+  async function (this: MyLibraryWorld) {
+    expect(this.apiStatus).toBe(403);
+  },
+);
+
+When(
+  "I dismiss the flag for the community review {string}",
+  async function (this: MyLibraryWorld, reviewText: string) {
+    const item = this.page.locator(".moderation-flag").filter({ hasText: reviewText }).first();
+    await item.getByRole("button", { name: "Dismiss flag" }).click();
+    await expect(item).toHaveCount(0);
+  },
+);
+
+Then("I see no open flags", async function (this: MyLibraryWorld) {
+  await expect(this.page.locator(".moderation-empty")).toBeVisible();
+});
+
+When(
+  "I choose to hide the community review {string}",
+  async function (this: MyLibraryWorld, reviewText: string) {
+    const item = this.page.locator(".moderation-flag").filter({ hasText: reviewText }).first();
+    await item.getByRole("button", { name: "Hide review" }).click();
+    await expect(item.locator(".hide-review-confirm")).toBeVisible();
+  },
+);
+
+When(
+  "I choose to hide the community review {string} with the reason {string}",
+  async function (this: MyLibraryWorld, reviewText: string, reason: string) {
+    const item = this.page.locator(".moderation-flag").filter({ hasText: reviewText }).first();
+    await item.getByRole("button", { name: "Hide review" }).click();
+    await item.locator(".hide-review-confirm").getByLabel("Moderation reason").fill(reason);
+    await item.getByRole("button", { name: "Confirm hiding" }).click();
+    await expect(item).toHaveCount(0);
+  },
+);
+
+Then("I see a hiding confirmation", async function (this: MyLibraryWorld) {
+  await expect(this.page.locator(".hide-review-confirm")).toBeVisible();
+});
+
+When("I cancel the hiding", async function (this: MyLibraryWorld) {
+  await this.page.locator(".hide-review-confirm").getByRole("button", { name: "Cancel" }).click();
+  await expect(this.page.locator(".hide-review-confirm")).toHaveCount(0);
+});
+
+When("I confirm the hiding with a blank reason", async function (this: MyLibraryWorld) {
+  await this.page.getByRole("button", { name: "Confirm hiding" }).click();
+});
+
+Then(
+  "I see a hiding reason validation error",
+  async function (this: MyLibraryWorld) {
+    await expect(this.page.locator(".form-error")).toBeVisible();
+    await expect(this.page.locator(".hide-review-confirm")).toBeVisible();
+  },
+);
+
+When("I enter the hiding reason {string}", async function (this: MyLibraryWorld, reason: string) {
+  await this.page.locator(".hide-review-confirm").getByLabel("Moderation reason").fill(reason);
+});
+
+When("I confirm the hiding", async function (this: MyLibraryWorld) {
+  await this.page.getByRole("button", { name: "Confirm hiding" }).click();
+  await expect(this.page.locator(".hide-review-confirm")).toHaveCount(0);
+});
+
+When("I attempt directly to hide the review", async function (this: MyLibraryWorld) {
+  const isbn13 = this.page.url().split("/books/")[1];
+  this.apiStatus = await this.page.evaluate(async (isbn) => {
+    const list = (await (await fetch(`/api/reviews/${isbn}`)).json()) as {
+      reviews: Array<{ id: number }>;
+    };
+    const own = list.reviews[0];
+    if (!own) {
+      return 0;
+    }
+    const res = await fetch(`/api/moderation/reviews/${own.id}/hide`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reason: "Reader trying to moderate." }),
+    });
+    return res.status;
+  }, isbn13);
+});
+
+When("I attempt directly to edit my hidden review", async function (this: MyLibraryWorld) {
+  const isbn13 = this.page.url().split("/books/")[1];
+  this.apiStatus = await this.page.evaluate(async (isbn) => {
+    const res = await fetch(`/api/reviews/${isbn}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ rating: 1, text: "Reposted to bypass moderation." }),
+    });
+    return res.status;
+  }, isbn13);
+});
+
+When("I attempt directly to delete my hidden review", async function (this: MyLibraryWorld) {
+  const isbn13 = this.page.url().split("/books/")[1];
+  this.apiStatus = await this.page.evaluate(async (isbn) => {
+    const res = await fetch(`/api/reviews/${isbn}`, { method: "DELETE" });
+    return res.status;
+  }, isbn13);
+});
+
+Then("the hidden edit attempt is refused", async function (this: MyLibraryWorld) {
+  expect(this.apiStatus).toBe(409);
+});
+
+Then("the hidden delete attempt is refused", async function (this: MyLibraryWorld) {
+  expect(this.apiStatus).toBe(409);
+});
+
+Then(
+  "I see that my review was hidden by moderation with the reason {string}",
+  async function (this: MyLibraryWorld, reason: string) {
+    await expect(this.page.locator(".hidden-review-notice")).toContainText("hidden by moderation");
+    await expect(this.page.locator(".hidden-review-notice")).toContainText(reason);
   },
 );

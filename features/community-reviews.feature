@@ -114,6 +114,8 @@ Feature: Quarter-star ratings and community reviews
 
   Rule: The community rating shows on the book page and the catalog cards
     A book nobody has rated shows a clear "No ratings yet" state.
+    A rating on a review hidden by moderation does not count toward the
+    community rating (Story 08).
 
     Scenario: Two readers' ratings show as an average on the book page and catalog cards
       Given a signed-in reader

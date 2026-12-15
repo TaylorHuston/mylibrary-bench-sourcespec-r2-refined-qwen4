@@ -7,6 +7,7 @@ import { booksRouter } from "./books.js";
 import { shelvesRouter } from "./shelves.js";
 import { tagsRouter } from "./tags.js";
 import { reviewsRouter } from "./reviews.js";
+import { moderationRouter } from "./moderation.js";
 import { goalRouter, libraryRouter } from "./library.js";
 import { prisma } from "./db.js";
 
@@ -31,6 +32,7 @@ export function createApp(): Express {
   app.use("/api/shelves", shelvesRouter);
   app.use("/api/shelves", tagsRouter);
   app.use("/api/reviews", reviewsRouter);
+  app.use("/api/moderation", moderationRouter);
   app.use("/api/library", libraryRouter);
   app.use("/api/goal", goalRouter);
 

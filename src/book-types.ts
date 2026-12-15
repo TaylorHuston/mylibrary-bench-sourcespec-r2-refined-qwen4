@@ -22,7 +22,27 @@ export type Review = {
   rating: number | null;
   text: string | null;
   isMine: boolean;
+  // Story 08: a librarian hid this review. Only the author ever receives a
+  // hidden review, together with the moderation reason.
+  hidden: boolean;
+  hiddenReason: string | null;
   createdAt: string;
+};
+
+// One open flag in the librarian moderation queue (Story 08).
+export type ModerationFlag = {
+  id: number;
+  reason: string;
+  createdAt: string;
+  flaggedBy: string;
+  review: {
+    id: number;
+    author: string;
+    rating: number | null;
+    text: string | null;
+    isbn13: string;
+    title: string;
+  };
 };
 
 export type CatalogResponse = {

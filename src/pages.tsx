@@ -1,15 +1,6 @@
-// The catalog lives in src/CatalogPage.tsx (Story 02) and the personal library
-// in src/MyLibraryPage.tsx (Story 05); the remaining placeholder pages arrive
-// in later stories.
-export function ModerationPage() {
-  return (
-    <section>
-      <h1>Moderation</h1>
-      <p>Flagged-review moderation arrives in a later story.</p>
-    </section>
-  );
-}
-
+// The catalog lives in src/CatalogPage.tsx (Story 02), the personal library
+// in src/MyLibraryPage.tsx (Story 05), and the librarian moderation queue in
+// src/ModerationPage.tsx (Story 08).
 export function UnauthorizedPage() {
   return (
     <section>

@@ -19,6 +19,13 @@ enum ShelfStatus {
   DNF
 }
 
+// Lifecycle of a reader's flag on a community review (Story 08).
+enum FlagStatus {
+  OPEN
+  DISMISSED
+  HIDDEN
+}
+
 model User {
   id           Int       @id @default(autoincrement())
   email        String    @unique
@@ -30,6 +37,7 @@ model User {
   readSessions ReadSession[]
   reviews      Review[]
   goals        ReadingGoal[]
+  flags        ReviewFlag[]
   createdAt    DateTime  @default(now())
 }
 
@@ -135,10 +143,35 @@ model Review {
   // Quarter-star rating from 0.25 up to 5.00; null means a review-only entry.
   rating    Float?
   text      String?
+  // Set when a librarian hides the review for a community-guidelines
+  // violation; the rating leaves the public summary and the content is
+  // invisible to other readers (Story 08). Hiding never deletes the record.
+  hiddenAt      DateTime?
+  hiddenReason  String?
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
+  flags     ReviewFlag[]
 
   @@unique([userId, isbn13])
+}
+
+// A reader's flag on another reader's community review, with the reason
+// given. Dismiss resolves the selected flag; hiding the review resolves all
+// of its open flags. Flags are internal moderation material: never exposed
+// to other readers or to the review's author.
+model ReviewFlag {
+  id         Int        @id @default(autoincrement())
+  review     Review     @relation(fields: [reviewId], references: [id], onDelete: Cascade)
+  reviewId   Int
+  flagger    User       @relation(fields: [flaggerId], references: [id], onDelete: Cascade)
+  flaggerId  Int
+  reason     String
+  status     FlagStatus @default(OPEN)
+  createdAt  DateTime   @default(now())
+  resolvedAt DateTime?
+
+  @@index([reviewId, status])
+  @@index([flaggerId, reviewId])
 }
 
 model ReadingGoal {

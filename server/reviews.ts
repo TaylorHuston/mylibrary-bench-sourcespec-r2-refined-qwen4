@@ -11,6 +11,10 @@ export type ReviewDto = {
   rating: number | null;
   text: string | null;
   isMine: boolean;
+  // True when a librarian hid this review (Story 08); only the author ever
+  // receives a hidden review, together with the moderation reason.
+  hidden: boolean;
+  hiddenReason: string | null;
   createdAt: string;
 };
 
@@ -32,9 +36,10 @@ export function isValidQuarterRating(value: unknown): boolean {
 /**
  * Public rating summaries for the given ISBNs: average and count over ratings
  * whose author has not abandoned the book (approved Story 04 decision),
- * refined by Story 07. A reader is excluded only when their current shelf
- * status is did-not-finish AND they have no retained finished read — so a
- * reader who finished the book and later abandoned a re-read keeps that
+ * refined by Story 07, and excluding ratings on reviews hidden by moderation
+ * (approved Story 08 decision). A reader is excluded only when their current
+ * shelf status is did-not-finish AND they have no retained finished read — so
+ * a reader who finished the book and later abandoned a re-read keeps that
  * earlier completion eligible, while a reader with only did-not-finish reads
  * stays excluded. Ratings by readers with no shelf entry still count.
  */
@@ -50,7 +55,7 @@ export async function ratingSummariesFor(
   }
   const [rated, abandoned] = await Promise.all([
     prisma.review.findMany({
-      where: { isbn13: { in: isbn13s }, rating: { not: null } },
+      where: { isbn13: { in: isbn13s }, rating: { not: null }, hiddenAt: null },
       select: { isbn13: true, userId: true, rating: true },
     }),
     prisma.shelfEntry.findMany({
@@ -108,6 +113,8 @@ type ReviewRow = {
   userId: number;
   rating: number | null;
   text: string | null;
+  hiddenAt: Date | null;
+  hiddenReason: string | null;
   createdAt: Date;
   user: { name: string };
 };
@@ -119,6 +126,8 @@ function toDto(row: ReviewRow, currentUserId: number): ReviewDto {
     rating: row.rating,
     text: row.text,
     isMine: row.userId === currentUserId,
+    hidden: row.hiddenAt !== null,
+    hiddenReason: row.hiddenReason,
     createdAt: row.createdAt.toISOString(),
   };
 }
@@ -144,6 +153,10 @@ async function requireCatalogIsbn(req: Request, res: Response): Promise<string |
   }
   return isbn13;
 }
+
+/** Story 08 guard message for author edits/deletes of a hidden review. */
+const HIDDEN_REVIEW_ERROR =
+  "This review is hidden by moderation and cannot be edited or deleted.";
 
 type ParsedSubmission =
   | { ok: true; rating: number | null; text: string | null }
@@ -196,8 +209,10 @@ reviewsRouter.get("/:isbn13", async (req: Request, res: Response) => {
     }),
     ratingSummariesFor([isbn13]),
   ]);
+  // A hidden review is invisible to everyone except its author (Story 08).
+  const visible = rows.filter((row) => row.hiddenAt === null || row.userId === userId);
   res.json({
-    reviews: rows.map((row) => toDto(row, userId)),
+    reviews: visible.map((row) => toDto(row, userId)),
     summary: summaries.get(isbn13) ?? { average: null, count: 0 },
   });
 });
@@ -218,6 +233,12 @@ reviewsRouter.put("/:isbn13", async (req: Request, res: Response) => {
   const existing = await prisma.review.findUnique({
     where: { userId_isbn13: { userId, isbn13 } },
   });
+  if (existing?.hiddenAt) {
+    // Story 08: a hidden review cannot be edited or deleted by its author —
+    // no bypassing moderation by reposting.
+    res.status(409).json({ error: HIDDEN_REVIEW_ERROR });
+    return;
+  }
   // An absent field keeps what was already saved; a present field replaces it.
   const data = {
     rating: "rating" in body ? parsed.rating : (existing?.rating ?? null),
@@ -254,6 +275,10 @@ reviewsRouter.delete("/:isbn13", async (req: Request, res: Response) => {
     res.status(404).json({ error: "You haven't rated or reviewed this book." });
     return;
   }
+  if (existing.hiddenAt) {
+    res.status(409).json({ error: HIDDEN_REVIEW_ERROR });
+    return;
+  }
   await prisma.review.delete({
     where: { userId_isbn13: { userId, isbn13 } },
   });
@@ -266,7 +291,10 @@ reviewsRouter.delete("/:isbn13", async (req: Request, res: Response) => {
 async function resolveOwnedReview(
   req: Request,
   res: Response,
-): Promise<{ isbn13: string; userId: number; review: { id: number; userId: number } } | null> {
+): Promise<
+  | { isbn13: string; userId: number; review: { id: number; userId: number } }
+  | null
+> {
   const isbn13 = await requireCatalogIsbn(req, res);
   if (!isbn13) {
     return null;
@@ -284,6 +312,11 @@ async function resolveOwnedReview(
   }
   if (review.userId !== userId) {
     res.status(403).json({ error: "You can't change another reader's rating or review." });
+    return null;
+  }
+  if (review.hiddenAt) {
+    // Story 08: ownership does not restore a hidden review's editability.
+    res.status(409).json({ error: HIDDEN_REVIEW_ERROR });
     return null;
   }
   return { isbn13, userId, review };
@@ -323,4 +356,47 @@ reviewsRouter.delete("/:isbn13/:reviewId", async (req: Request, res: Response) =
   await prisma.review.delete({ where: { id: owned.review.id } });
   const summaries = await ratingSummariesFor([owned.isbn13]);
   res.json({ ok: true, summary: summaries.get(owned.isbn13) ?? { average: null, count: 0 } });
+});
+
+// Flag another reader's review for librarian moderation (Story 08). The flag
+// never alters or hides the review; it stays fully public until a librarian
+// acts. Self-flagging is refused (403), a duplicate open flag is refused
+// (409), and a blank reason is refused (400).
+reviewsRouter.post("/:isbn13/:reviewId/flag", async (req: Request, res: Response) => {
+  const isbn13 = await requireCatalogIsbn(req, res);
+  if (!isbn13) {
+    return;
+  }
+  const userId = currentUser(req)!.id;
+  const reviewId = Number(req.params.reviewId);
+  if (!Number.isInteger(reviewId)) {
+    res.status(404).json({ error: "Review not found." });
+    return;
+  }
+  const review = await prisma.review.findUnique({ where: { id: reviewId } });
+  if (!review || review.isbn13 !== isbn13) {
+    res.status(404).json({ error: "Review not found." });
+    return;
+  }
+  if (review.userId === userId) {
+    res.status(403).json({ error: "You can't flag your own review." });
+    return;
+  }
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const reason = typeof body.reason === "string" ? body.reason.trim() : "";
+  if (!reason) {
+    res.status(400).json({ error: "A flag needs a reason." });
+    return;
+  }
+  const duplicate = await prisma.reviewFlag.findFirst({
+    where: { reviewId: review.id, flaggerId: userId, status: "OPEN" },
+  });
+  if (duplicate) {
+    res.status(409).json({ error: "You've already flagged this review." });
+    return;
+  }
+  const flag = await prisma.reviewFlag.create({
+    data: { reviewId: review.id, flaggerId: userId, reason },
+  });
+  res.status(201).json({ ok: true, flag: { id: flag.id, reason: flag.reason } });
 });
