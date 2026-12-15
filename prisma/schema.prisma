@@ -101,6 +101,10 @@ model ReadSession {
   finishedAt    DateTime?
   stoppedAt     Int?
   stoppedReason String?
+  // When this did-not-finish outcome was recorded (Story 09). Yearly DNF
+  // stats attribute an abandonment to the calendar year recorded here; a null
+  // date (e.g. a legacy row) is not attributed to any year.
+  abandonedAt   DateTime?
   createdAt     DateTime    @default(now())
   updatedAt     DateTime    @updatedAt
 

@@ -37,11 +37,15 @@ export function isValidQuarterRating(value: unknown): boolean {
  * Public rating summaries for the given ISBNs: average and count over ratings
  * whose author has not abandoned the book (approved Story 04 decision),
  * refined by Story 07, and excluding ratings on reviews hidden by moderation
- * (approved Story 08 decision). A reader is excluded only when their current
- * shelf status is did-not-finish AND they have no retained finished read — so
- * a reader who finished the book and later abandoned a re-read keeps that
- * earlier completion eligible, while a reader with only did-not-finish reads
- * stays excluded. Ratings by readers with no shelf entry still count.
+ * (approved Story 08 decision). The exclusion keys off the reader's
+ * unfinished attempts: a reader is excluded when they have no retained
+ * finished read AND either their current shelf status is did-not-finish, or
+ * they are reading the book again after having abandoned it before (a
+ * restarted attempt stays excluded while it is unfinished, Story 09). So a
+ * reader who finished the book and later abandoned a re-read keeps that
+ * earlier completion eligible, a reader with only did-not-finish reads stays
+ * excluded, and a reader first reading the book keeps their rating counted.
+ * Ratings by readers with no shelf entry still count.
  */
 export async function ratingSummariesFor(
   isbn13s: string[],
@@ -53,12 +57,20 @@ export async function ratingSummariesFor(
   if (isbn13s.length === 0) {
     return summaries;
   }
-  const [rated, abandoned] = await Promise.all([
+  const [rated, abandoned, reading, abandonedSessions] = await Promise.all([
     prisma.review.findMany({
       where: { isbn13: { in: isbn13s }, rating: { not: null }, hiddenAt: null },
       select: { isbn13: true, userId: true, rating: true },
     }),
     prisma.shelfEntry.findMany({
+      where: { isbn13: { in: isbn13s }, status: "DNF" },
+      select: { isbn13: true, userId: true },
+    }),
+    prisma.shelfEntry.findMany({
+      where: { isbn13: { in: isbn13s }, status: "READING" },
+      select: { isbn13: true, userId: true },
+    }),
+    prisma.readSession.findMany({
       where: { isbn13: { in: isbn13s }, status: "DNF" },
       select: { isbn13: true, userId: true },
     }),
@@ -69,15 +81,35 @@ export async function ratingSummariesFor(
     users.add(entry.userId);
     dnfByBook.set(entry.isbn13, users);
   }
+  const readingByBook = new Map<string, Set<number>>();
+  for (const entry of reading) {
+    const users = readingByBook.get(entry.isbn13) ?? new Set<number>();
+    users.add(entry.userId);
+    readingByBook.set(entry.isbn13, users);
+  }
+  // Story 09 — a reader who abandoned the book before keeps an abandoned
+  // read in their history; that history is what keeps a restarted attempt
+  // excluded while it is still being read.
+  const abandonedBefore = new Map<string, Set<number>>();
+  for (const session of abandonedSessions) {
+    const users = abandonedBefore.get(session.isbn13) ?? new Set<number>();
+    users.add(session.userId);
+    abandonedBefore.set(session.isbn13, users);
+  }
   // Story 07 refinement: a did-not-finish reader keeps their rating eligible
   // when they have a retained finished read for the book — abandoning a re-read
   // of a book they previously finished must not erase the earlier completion.
+  // The same retention covers restarted attempts (Story 09).
   const retainedFinished = new Set<string>();
-  if (abandoned.length > 0) {
+  const candidateUsers = new Set<number>([
+    ...abandoned.map((entry) => entry.userId),
+    ...abandonedSessions.map((session) => session.userId),
+  ]);
+  if (candidateUsers.size > 0) {
     const finished = await prisma.readSession.findMany({
       where: {
         isbn13: { in: isbn13s },
-        userId: { in: [...new Set(abandoned.map((entry) => entry.userId))] },
+        userId: { in: [...candidateUsers] },
         status: "FINISHED",
       },
       select: { isbn13: true, userId: true },
@@ -88,10 +120,14 @@ export async function ratingSummariesFor(
   }
   const sums = new Map<string, { sum: number; count: number }>();
   for (const review of rated) {
-    const abandonedWithoutFinished =
-      dnfByBook.get(review.isbn13)?.has(review.userId) &&
-      !retainedFinished.has(`${review.isbn13}:${review.userId}`);
-    if (abandonedWithoutFinished) {
+    const currentAbandoned = dnfByBook.get(review.isbn13)?.has(review.userId) ?? false;
+    const restartedWhileReading =
+      (abandonedBefore.get(review.isbn13)?.has(review.userId) ?? false) &&
+      (readingByBook.get(review.isbn13)?.has(review.userId) ?? false);
+    const unfinishedAttempt = currentAbandoned || restartedWhileReading;
+    const excluded =
+      unfinishedAttempt && !retainedFinished.has(`${review.isbn13}:${review.userId}`);
+    if (excluded) {
       continue;
     }
     const tally = sums.get(review.isbn13) ?? { sum: 0, count: 0 };

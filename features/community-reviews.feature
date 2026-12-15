@@ -150,10 +150,14 @@ Feature: Quarter-star ratings and community reviews
       Then I see the card rating for "Scratch Unrated Book" as "No ratings yet"
 
   Rule: A did-not-finish reader's rating does not count in the community picture
-    The exclusion follows the reader's current shelf status: abandoning a
-    book removes its rating from the public summary, and returning restores it.
-    A reader with a retained finished read keeps the rating eligible even if a
-    later re-read was abandoned (Story 07).
+    The exclusion keys off the reader's current and historical reading state:
+    abandoning a book removes its rating from the public summary, and
+    returning restores it. A reader with a retained finished read keeps the
+    rating eligible even if a later re-read was abandoned (Story 07). A reader
+    who started reading a did-not-finish book again keeps the exclusion while
+    that restarted attempt is still unfinished — including while it is being
+    read — and becomes eligible again when the restarted attempt is finished
+    (Story 09). A reader first reading the book keeps their rating counted.
 
     Scenario: Abandoning a rated book removes its rating, and returning restores it
       Given a signed-in reader
@@ -183,4 +187,45 @@ Feature: Quarter-star ratings and community reviews
       And I see the community review "Gave it a shot."
       When I set my shelf status to "finished"
       Then I see the community rating as "4 from 2 ratings"
+
+    Scenario: A restarted reading attempt keeps the rating excluded until it is finished
+      Given a signed-in reader
+      When I add a book with ISBN "9780000009029"
+      Then I see a manual book entry form
+      When I enter the title "Resume Rating Excluded"
+      And I submit the manual entry
+      Then I am on the book page for "9780000009029"
+      When I rate the book "4" stars with the review "Trying again."
+      And I save my rating
+      When I add the book to my shelf
+      And I set my shelf status to "did not finish"
+      And I enter my stopping point "20"
+      And I enter my reason "Saving it for a better week"
+      And I save the did-not-finish outcome
+      Then I see the community rating as "No ratings yet"
+      When I start reading again the did-not-finish book
+      Then I see the book on my shelf as "reading"
+      And I see the community rating as "No ratings yet"
+      When I open the catalog page
+      And I search the catalog for "Resume Rating Excluded"
+      Then I see the card rating for "Resume Rating Excluded" as "No ratings yet"
+      When I open the book page for "9780000009029"
+      When I set my shelf status to "finished"
+      Then I see the community rating as "4 from 1 rating"
+      When I open the catalog page
+      And I search the catalog for "Resume Rating Excluded"
+      Then I see the card rating for "Resume Rating Excluded" as "4 from 1 rating"
+
+    Scenario: A reader first reading the book keeps their rating counted
+      Given a signed-in reader
+      When I add a book with ISBN "9780000009135"
+      Then I see a manual book entry form
+      When I enter the title "First Read Rating"
+      And I submit the manual entry
+      Then I am on the book page for "9780000009135"
+      When I add the book to my shelf
+      And I set my shelf status to "reading"
+      And I rate the book "3" stars
+      And I save my rating
+      Then I see the community rating as "3 from 1 rating"
 

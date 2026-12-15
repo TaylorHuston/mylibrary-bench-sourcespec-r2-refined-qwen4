@@ -94,6 +94,8 @@ export class MyLibraryWorld extends World {
   isbnMock!: IsbnMock;
   catalogUrl = "";
   libraryUrl = "";
+  statsUrl = "";
+  signedInEmail = "";
   goalCount?: number;
   apiStatus?: number;
   myTagId?: number;

@@ -9,6 +9,7 @@ import { tagsRouter } from "./tags.js";
 import { reviewsRouter } from "./reviews.js";
 import { moderationRouter } from "./moderation.js";
 import { goalRouter, libraryRouter } from "./library.js";
+import { statsRouter } from "./stats.js";
 import { prisma } from "./db.js";
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
@@ -35,6 +36,7 @@ export function createApp(): Express {
   app.use("/api/moderation", moderationRouter);
   app.use("/api/library", libraryRouter);
   app.use("/api/goal", goalRouter);
+  app.use("/api/stats", statsRouter);
 
   app.get("/api/me", requireAuth, (req, res) => {
     res.json({ user: currentUser(req) });

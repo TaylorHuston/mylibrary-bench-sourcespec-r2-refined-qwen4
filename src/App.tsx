@@ -5,11 +5,12 @@ import { LoginPage } from "./LoginPage.js";
 import { CatalogPage } from "./CatalogPage.js";
 import { BookDetailPage } from "./BookDetailPage.js";
 import { MyLibraryPage } from "./MyLibraryPage.js";
+import { StatsPage } from "./StatsPage.js";
 import { ModerationPage } from "./ModerationPage.js";
 import { NotFoundPage, UnauthorizedPage } from "./pages.js";
 import { navigate, usePath } from "./router.js";
 
-const PROTECTED_PATHS = new Set(["/catalog", "/my-library", "/moderation"]);
+const PROTECTED_PATHS = new Set(["/catalog", "/my-library", "/my-library/stats", "/moderation"]);
 const BOOKS_PREFIX = "/books/";
 
 function isBooksPath(path: string): boolean {
@@ -84,6 +85,8 @@ function Routes() {
     page = isbn13 ? <BookDetailPage isbn13={isbn13} /> : <NotFoundPage path={path} />;
   } else if (path === "/my-library") {
     page = <MyLibraryPage />;
+  } else if (path === "/my-library/stats") {
+    page = <StatsPage />;
   } else if (path === "/moderation") {
     page = user.role === "librarian" ? <ModerationPage /> : <UnauthorizedPage />;
   } else {

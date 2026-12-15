@@ -118,6 +118,9 @@ async function latestSession(
  * Record the outcome of the reader's current read. The main shelf form edits
  * the current read in place; want-to-read is not a read, so it leaves any
  * recorded sessions untouched. Creates the first session when none exists.
+ * A did-not-finish outcome stamps the date it was recorded (Story 09) so the
+ * abandonment attributes to that calendar year; moving off dnf in place clears
+ * the stamp.
  */
 async function syncCurrentSession(
   userId: number,
@@ -135,6 +138,7 @@ async function syncCurrentSession(
     finishedAt,
     stoppedAt,
     stoppedReason,
+    abandonedAt: status === "dnf" ? new Date() : null,
   };
   const latest = await latestSession(userId, isbn13);
   if (latest) {
@@ -279,6 +283,34 @@ shelvesRouter.put("/:isbn13", async (req: Request, res: Response) => {
   const existing = await prisma.shelfEntry.findUnique({
     where: { userId_isbn13: { userId, isbn13: book.isbn13 } },
   });
+  // Story 09 — resuming a did-not-finish book never erases its record: moving
+  // off dnf through the main form appends a fresh read (the re-read
+  // mechanism) instead of editing the recorded did-not-finish read in place.
+  if (existing?.status === "DNF" && (status === "reading" || status === "finished")) {
+    await prisma.readSession.create({
+      data: {
+        userId,
+        isbn13: book.isbn13,
+        status: STATUS_TO_ENUM[status],
+        finishedAt,
+        stoppedAt: null,
+        stoppedReason: null,
+      },
+    });
+    const resumed = await prisma.shelfEntry.update({
+      where: { userId_isbn13: { userId, isbn13: book.isbn13 } },
+      data: {
+        status: STATUS_TO_ENUM[status],
+        finishedAt,
+        stoppedAt: null,
+        stoppedReason: null,
+        progressPages: null,
+        progressPercent: null,
+      },
+    });
+    res.json({ shelf: toDto(resumed, await tagsForEntry(resumed.id)) });
+    return;
+  }
   const entry = existing
     ? await prisma.shelfEntry.update({
         where: { userId_isbn13: { userId, isbn13: book.isbn13 } },
@@ -492,7 +524,8 @@ shelvesRouter.post("/:isbn13/re-reads", async (req: Request, res: Response) => {
     }
     finishedAt = parsedDate.date;
   }
-  // Append the new read; earlier sessions are history and stay untouched.
+  // Append the new read; earlier sessions are history and stay untouched. A
+  // did-not-finish outcome stamps the date it was recorded (Story 09).
   await prisma.readSession.create({
     data: {
       userId,
@@ -501,6 +534,7 @@ shelvesRouter.post("/:isbn13/re-reads", async (req: Request, res: Response) => {
       finishedAt,
       stoppedAt,
       stoppedReason,
+      abandonedAt: status === "dnf" ? new Date() : null,
     },
   });
   const updated = await prisma.shelfEntry.update({

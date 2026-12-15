@@ -26,6 +26,7 @@ After(async function () {
 });
 
 async function signIn(world: MyLibraryWorld, email: string, password: string) {
+  world.signedInEmail = email;
   await world.page.goto(`${world.appUrl}/login`);
   await world.page.getByLabel("Email").fill(email);
   await world.page.getByLabel("Password").fill(password);
@@ -1946,3 +1947,145 @@ Then(
     await expect(this.page.locator(".hidden-review-notice")).toContainText(reason);
   },
 );
+
+// --- Story 09: yearly reading stats & revisiting DNF books -----------------
+
+When("I open the yearly stats page", async function (this: MyLibraryWorld) {
+  await this.page.goto(`${this.appUrl}/my-library/stats`);
+});
+
+When("I open the yearly stats page from my library", async function (this: MyLibraryWorld) {
+  await this.page.getByRole("link", { name: "Reading stats" }).click();
+  await this.page.waitForURL(`${this.appUrl}/my-library/stats`);
+});
+
+Then("I am on the yearly stats page", async function (this: MyLibraryWorld) {
+  await expect(this.page).toHaveURL(/\/my-library\/stats(\?|$)/);
+  await expect(this.page.getByRole("heading", { name: "Reading Stats" })).toBeVisible();
+});
+
+Then("I see a link to the yearly stats page", async function (this: MyLibraryWorld) {
+  await expect(this.page.getByRole("link", { name: "Reading stats" })).toHaveAttribute(
+    "href",
+    "/my-library/stats",
+  );
+});
+
+Then("I see my stats year as {string}", async function (this: MyLibraryWorld, year: string) {
+  await expect(this.page.getByLabel("Year")).toHaveValue(goalYearText(year));
+});
+
+When("I change the stats year to {string}", async function (this: MyLibraryWorld, year: string) {
+  await this.page.getByLabel("Year").fill(goalYearText(year));
+  await this.page.getByRole("button", { name: "Show stats" }).click();
+  await this.page.waitForURL(
+    (url) => url.searchParams.get("year") === goalYearText(year),
+  );
+});
+
+When("I remember the yearly stats address", async function (this: MyLibraryWorld) {
+  this.statsUrl = this.page.url();
+  expect(this.statsUrl).toContain("/my-library/stats?");
+});
+
+When("I open the yearly stats address again in a fresh visit", async function (this: MyLibraryWorld) {
+  this.page = await this.context.newPage();
+  await this.page.goto(this.statsUrl);
+});
+
+When("I open a yearly stats address for {string}", async function (this: MyLibraryWorld, year: string) {
+  await this.page.goto(`${this.appUrl}/my-library/stats?year=${goalYearText(year)}`);
+});
+
+Then("I see my books finished as {string}", async function (this: MyLibraryWorld, count: string) {
+  await expect(this.page.locator(".stats-finished-count")).toHaveText(count);
+});
+
+Then("I see my pages finished as {string}", async function (this: MyLibraryWorld, count: string) {
+  await expect(this.page.locator(".stats-finished-pages")).toHaveText(count);
+});
+
+Then("I see my average rating as {string}", async function (this: MyLibraryWorld, rating: string) {
+  await expect(this.page.locator(".stats-rating")).toHaveText(rating);
+});
+
+Then("I see no rated books in my stats", async function (this: MyLibraryWorld) {
+  await expect(this.page.locator(".stats-rating")).toHaveText("No rated books");
+});
+
+Then(
+  "I see my did-not-finish summary with {string} abandements and {string} pages read before stopping",
+  async function (this: MyLibraryWorld, reads: string, pages: string) {
+    await expect(this.page.locator(".stats-dnf-count")).toHaveText(reads);
+    await expect(this.page.locator(".stats-dnf-pages")).toHaveText(pages);
+  },
+);
+
+Then("I see an empty stats state for {string}", async function (this: MyLibraryWorld, year: string) {
+  await expect(this.page.locator(".stats-empty")).toContainText(
+    `No reads recorded for ${goalYearText(year)} yet`,
+  );
+});
+
+// The stats page reports aggregate yearly figures, so a scenario asserting
+// absolute figures first clears the signed-in reader's recorded reads inside
+// the years it checks. Test-fixture access only — every behavioral step still
+// drives the real app boundary.
+Given("I have no recorded reads in {string}", async function (this: MyLibraryWorld, year: string) {
+  const text = goalYearText(year);
+  const start = new Date(Number(text), 0, 1);
+  const end = new Date(Number(text) + 1, 0, 1);
+  const user = await fixturePrisma.user.findUnique({ where: { email: this.signedInEmail } });
+  expect(user, "the scenario must sign in before clearing recorded reads").not.toBeNull();
+  await fixturePrisma.readSession.deleteMany({
+    where: {
+      userId: user!.id,
+      OR: [
+        { status: "FINISHED", finishedAt: { gte: start, lt: end } },
+        { status: "DNF", abandonedAt: { gte: start, lt: end } },
+      ],
+    },
+  });
+});
+
+When(
+  "I have a did-not-finish read of the book in {string}",
+  async function (this: MyLibraryWorld, year: string) {
+    const isbn13 = this.page.url().split("/books/")[1];
+    const abandonedAt = new Date(Number(goalYearText(year)), 5, 15);
+    const entry = await fixturePrisma.shelfEntry.findFirst({ where: { isbn13 } });
+    if (!entry) {
+      throw new Error("The book must be on the shelf before an earlier read is recorded.");
+    }
+    await fixturePrisma.readSession.create({
+      data: {
+        userId: entry.userId,
+        isbn13,
+        status: "DNF",
+        stoppedAt: 40,
+        stoppedReason: "Fixture abandonment",
+        abandonedAt,
+      },
+    });
+    await fixturePrisma.shelfEntry.update({
+      where: { userId_isbn13: { userId: entry.userId, isbn13 } },
+      data: { status: "DNF", stoppedAt: 40, stoppedReason: "Fixture abandonment" },
+    });
+  },
+);
+
+When("I start reading again the did-not-finish book", async function (this: MyLibraryWorld) {
+  // Reload so the mirrored did-not-finish state is picked up before resuming.
+  await this.page.reload();
+  await expect(this.page.locator(".shelf-status")).toBeVisible();
+  await this.page.getByRole("button", { name: "Start Reading Again" }).click();
+  await expect(this.page.locator(".shelf-status-value")).toHaveText("Reading");
+  // Let the read-history reload settle so the next step acts on a stable list.
+  await this.page.waitForLoadState("networkidle");
+});
+
+Then("I see a did-not-finish read in my history", async function (this: MyLibraryWorld) {
+  await expect(
+    this.page.locator(".read-history-item").filter({ hasText: "Stopped at" }).first(),
+  ).toBeVisible();
+});

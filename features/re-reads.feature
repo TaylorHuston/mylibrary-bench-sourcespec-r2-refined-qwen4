@@ -264,3 +264,61 @@ Feature: Re-reads and personal read history
       When I open the catalog page
       And I search the catalog for "Eligible After Dnf Reread"
       Then I see the card rating for "Eligible After Dnf Reread" as "4 from 1 rating"
+
+  Rule: A reader can start reading a did-not-finish book again without erasing the earlier record
+    A reader whose book is currently did-not-finish can start reading it again.
+    Starting again makes the book reading and begins a fresh read, while the
+    earlier did-not-finish record remains in the reader's read history. The
+    resumed read can then be finished normally; that finish counts toward the
+    Annual Reading Goal of the year it was finished. The earlier
+    did-not-finish record is never erased by starting again or by finishing.
+
+    Scenario: Starting again on a did-not-finish book keeps the earlier record
+      Given a signed-in reader
+      When I add a book with ISBN "9780000009142"
+      Then I see a manual book entry form
+      When I enter the title "Resume Keeps History"
+      And I submit the manual entry
+      Then I am on the book page for "9780000009142"
+      When I add the book to my shelf
+      And I set my shelf status to "did not finish"
+      And I enter my stopping point "35"
+      And I enter my reason "I will try again someday"
+      And I save the did-not-finish outcome
+      Then I see a "Start Reading Again" control
+      When I start reading again the did-not-finish book
+      Then I see the book on my shelf as "reading"
+      And I see my read history with "2" reads
+      And I see a did-not-finish read in my history
+
+    Scenario: Finishing the resumed read keeps the record and counts the finish
+      Given a signed-in reader
+      When I add a book with ISBN "9780000009258"
+      Then I see a manual book entry form
+      When I enter the title "Resume Then Finish"
+      And I enter the page count "300"
+      And I submit the manual entry
+      Then I am on the book page for "9780000009258"
+      When I add the book to my shelf
+      And I set my shelf status to "did not finish"
+      And I enter my stopping point "35"
+      And I enter my reason "I will try again someday"
+      And I save the did-not-finish outcome
+      And I remember my goal progress
+      When I start reading again the did-not-finish book
+      And I set my shelf status to "finished"
+      Then my goal progress has increased by one book
+      And I see my read history with "2" reads
+      And I see a finished read in my history
+      And I see a did-not-finish read in my history
+
+    Scenario: A reader with a book that is not did-not-finish does not see the control
+      Given a signed-in reader
+      When I add a book with ISBN "9780000009364"
+      Then I see a manual book entry form
+      When I enter the title "Resume Not Offered"
+      And I submit the manual entry
+      Then I am on the book page for "9780000009364"
+      When I add the book to my shelf
+      And I set my shelf status to "finished"
+      Then I do not see a "Start Reading Again" control

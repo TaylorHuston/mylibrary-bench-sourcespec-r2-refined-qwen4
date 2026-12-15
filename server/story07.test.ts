@@ -218,7 +218,7 @@ describe("read sessions on the main shelf form", () => {
     expect(sessions![0].finishedAt).not.toBeNull();
   });
 
-  it("edits the current read in place instead of stacking sessions", async () => {
+  it("edits the current read in place for corrections, and appends when starting again from did-not-finish", async () => {
     const app = appModule.createApp();
     const isbn = await freshBook();
     const cookie = await shelf(R1, isbn, "finished");
@@ -231,17 +231,21 @@ describe("read sessions on the main shelf form", () => {
     expect(dnf.status).toBe(200);
     expect(await sessionCount(isbn)).toBe(1);
 
-    // Starting to read again also edits the same current read.
+    // Story 09 — starting again from did-not-finish no longer erases the
+    // recorded stop: it appends a fresh read and keeps the did-not-finish
+    // record in the history.
     const reading = await request(app)
       .put(`/api/shelves/${isbn}`)
       .set("Cookie", cookie)
       .send({ status: "reading" });
     expect(reading.status).toBe(200);
     const sessions = await sessionsOf(cookie, isbn);
-    expect(sessions).toHaveLength(1);
+    expect(sessions).toHaveLength(2);
     expect(sessions![0].status).toBe("reading");
     expect(sessions![0].finishedAt).toBeNull();
     expect(sessions![0].stoppedAt).toBeNull();
+    expect(sessions![1].status).toBe("dnf");
+    expect(sessions![1].stoppedAt).toBe(42);
   });
 });
 

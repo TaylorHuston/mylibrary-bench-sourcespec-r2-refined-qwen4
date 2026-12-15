@@ -129,3 +129,14 @@ export type GoalResponse = {
   // null when no goal has been set for the selected year.
   goal: { target: number } | null;
 };
+
+// The private yearly reading stats for one calendar year (Story 09).
+export type StatsResponse = {
+  year: number;
+  finishedReads: number;
+  finishedPages: number;
+  // null when no rated books were finished in the year.
+  averageRating: number | null;
+  dnfReads: number;
+  dnfPages: number;
+};

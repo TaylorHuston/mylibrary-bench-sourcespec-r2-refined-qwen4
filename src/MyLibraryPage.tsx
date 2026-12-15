@@ -224,6 +224,12 @@ export function MyLibraryPage() {
     <section className="my-library">
       <h1>My Library</h1>
 
+      <p className="stats-link">
+        <a href="/my-library/stats" onClick={linkTo("/my-library/stats")}>
+          Reading stats
+        </a>
+      </p>
+
       <div className="reading-goal" aria-label="Annual reading goal">
         <h2>Annual Reading Goal</h2>
         <form className="goal-form" onSubmit={submitGoal}>

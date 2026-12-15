@@ -305,6 +305,27 @@ export function ShelfPanel({ book, shelf, onShelfChange }: ShelfPanelProps) {
     setError(body?.error ?? "Could not start the re-read. Please try again.");
   }
 
+  // Story 09 — start reading a did-not-finish book again: append a fresh read
+  // through the read-history mechanism, keeping the earlier did-not-finish
+  // record in the history.
+  async function startReadingAgain(): Promise<void> {
+    if (busy) {
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    const { status: httpStatus, body } = await fetchJson<{ shelf?: Shelf; error?: string }>(
+      `/api/shelves/${book.isbn13}/re-reads`,
+      { method: "POST", body: JSON.stringify({ status: "reading" }) },
+    );
+    setBusy(false);
+    if (httpStatus === 201 && body?.shelf) {
+      onShelfChange(body.shelf);
+      return;
+    }
+    setError(body?.error ?? "Could not start reading again. Please try again.");
+  }
+
   // Story 07 — remove one read from the private history (with confirmation).
   async function removeSession(sessionId: number): Promise<void> {
     if (busy) {
@@ -575,6 +596,19 @@ export function ShelfPanel({ book, shelf, onShelfChange }: ShelfPanelProps) {
           </ol>
         )}
       </section>
+
+      {shelf.status === "dnf" && (
+        <section className="resume-reading" aria-label="Start reading again">
+          <h3>Start reading again?</h3>
+          <p>
+            You stopped this book earlier. Starting again keeps your record of where you
+            stopped and why.
+          </p>
+          <button type="button" disabled={busy} onClick={() => void startReadingAgain()}>
+            {busy ? "Starting…" : "Start Reading Again"}
+          </button>
+        </section>
+      )}
 
       {canReread && (
         <section className="re-read" aria-label="Start a re-read">
